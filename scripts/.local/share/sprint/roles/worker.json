@@ -5,7 +5,8 @@
       "{{HUB_PATH}}/tickets"
     ],
     "allow": [
-      "Edit(/{{HUB_PATH}}/tickets/**)"
+      "Edit(/{{HUB_PATH}}/tickets/**)",
+      "Bash(herdr agent prompt *)"
     ],
     "deny": [
       "EnterWorktree",
