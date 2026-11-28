@@ -37,6 +37,10 @@ label = "Opus"
 model = "opus"
 label = "Opus"
 
+[claude.roles.tutor]
+model = "opus"
+label = "Opus"
+
 [claude.roles.project-manager]
 tools = "Read, Write, Edit, Bash, Glob, Grep"
 

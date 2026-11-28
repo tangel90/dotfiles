@@ -9,6 +9,7 @@ pull requests  | popup | this repo's pull requests: preview, diff in nvim (hpr) 
 projects       | popup | open a project, workspace or past chat (hp)          | hp
 agent          | popup | start a Claude subagent definition in a new tab      | hagent
 file           | popup | open a file below this directory in a new tab (hw)   | hw --here
+learn          | popup | a lesson with the tutor in ~/learn (VPS)             | if [ -d ~/learn ]; then cd ~/learn && ha --host tutor --agent tutor; else echo "no ~/learn here: lessons live on the VPS"; read -k1; fi
 lazygit        | popup | lazygit in this directory                            | lazygit
 yazi           | popup | file manager in this directory                       | yazi
 nvim           | tab   | nvim in this directory, in a new tab                 | nvim
