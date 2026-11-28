@@ -135,10 +135,12 @@ split_vertical = "prefix+shift+v"            # prefix+v runs hsplit (split + hco
 cycle_pane_next = []                         # was prefix+tab, now last tab (plugins/last-tab); prefix+shift+tab still cycles
 reload_config = []                           # prefix+shift+r runs hrun, which lists "herdr reload"
 new_worktree = []                            # prefix+shift+g runs hwt (worktree overview); workers get worktrees from lead start, by hand: herdr worktree create
+new_workspace = "prefix+w"                   # default prefix+shift+n opens the notes in nvim
+workspace_picker = []                        # was prefix+w; unused, hp (prefix+s) and alt+up/down cover it
 clear_pane = "prefix+ctrl+r"                # wipe screen + scrollback, e.g. after a secret was shown
 copy_mode = "prefix+f"                       # default was prefix+[
 edit_scrollback = "prefix+shift+e"           # prefix+e runs yazi
-# prefix+w picker: j/k move between workspaces, J/K between panes (h/l unchanged)
+# workspace picker (unbound since prefix+w is new_workspace): j/k move between workspaces, J/K between panes (h/l unchanged)
 navigate_workspace_down = "j"
 navigate_workspace_up = "k"
 navigate_pane_down = "shift+j"
@@ -227,6 +229,12 @@ command = "\"$HOME/.local/bin/hagent\""
 description = "start a Claude subagent definition as an agent in a new tab (hagent)"
 width = "80%"
 height = "96%"
+
+[[keys.command]]
+key = "prefix+shift+n"      # replaces new_workspace, now prefix+w
+type = "shell"
+command = "\"$HOME/.local/bin/mux-open\" --label notes --cwd \"$HOME/notes\" -- nvim"
+description = "the notes (~/notes) in nvim, in a new tab"
 
 [[keys.command]]
 key = "prefix+s"            # replaces settings, now prefix+shift+s
