@@ -121,7 +121,9 @@ return { -- Collection of various small independent plugins/modules
         vim.keymap.set('n', '<leader>e', function()
             local mf = require 'mini.files'
             if not mf.close() then
-                mf.open(vim.api.nvim_buf_get_name(0))
+                -- A buffer whose file is gone (a restored session) would make open() error: use the cwd then.
+                local path = vim.api.nvim_buf_get_name(0)
+                mf.open(vim.uv.fs_stat(path) and path or nil)
             end
         end, { desc = 'mini.files: toggle' })
 
