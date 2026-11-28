@@ -167,4 +167,6 @@ say "check"
 for f in settings.json CLAUDE.md keybindings.json; do
     [ -L "$HOME/.claude/$f" ] || warn "~/.claude/$f is no longer a link into the repo — diff it against tools/claude/.claude/$f and restow"
 done
+# Local, untracked: lead start refuses a ux-designer without it.
+[ -s "${XDG_CONFIG_HOME:-$HOME/.config}/lead/prototypes-dir" ] || warn "no ~/.config/lead/prototypes-dir: write the prototypes repo's path into it (one line) before a lead starts a ux-designer"
 echo "done. Shell integration (herdr at login, ha) comes with: stow -d $repo/shell -t ~ zsh"

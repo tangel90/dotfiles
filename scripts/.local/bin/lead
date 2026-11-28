@@ -332,6 +332,20 @@ def cmd_start(a):
     # worker can't see its herdr name, so the pointer tells it.
     lead_note = f"You are {name}: sign your Comments with that name. {reply}"
 
+    # The prototypes repo's path is local, not in this public repo: one line
+    # in ~/.config/lead/prototypes-dir (untracked). A designer without it
+    # can't write prototypes, so refuse before any worktree exists.
+    proto = None
+    if a.role == "ux-designer":
+        conf = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "lead" / "prototypes-dir"
+        line = conf.read_text().strip() if conf.is_file() else ""
+        if not line:
+            sys.exit(f"lead: no prototypes repo for the ux-designer; write its path as one line "
+                     f"to {conf} first")
+        proto = Path(line).expanduser()
+        if not proto.is_dir():
+            sys.exit(f"lead: {conf} names {proto}, which is not a folder")
+
     if a.role == "reviewer":
         branch = f"agent/{a.topic}"
         if not branch_exists(root, branch):
@@ -374,16 +388,7 @@ def cmd_start(a):
         run(["ha", "--host", "--kind", "opencode", "--typed", "--tab", "workers", name,
              "abox", "opencode", "--standalone"], cwd=wt)
     else:
-        # The prototypes repo's path is local, not in this public repo: one
-        # line in ~/.config/lead/prototypes-dir (untracked).
-        extra = []
-        if a.role == "ux-designer":
-            conf = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "lead" / "prototypes-dir"
-            proto = conf.read_text().strip() if conf.is_file() else ""
-            if proto:
-                extra = ["--add-dir", str(Path(proto).expanduser())]
-            else:
-                print(f"lead: no {conf}; the ux-designer starts without the prototypes repo", file=sys.stderr)
+        extra = ["--add-dir", str(proto)] if proto else []
         extra += ["--model", a.model] if a.model else []
         run(["ha", "--host", "--tab", "workers", name, "--agent", a.role, *extra], cwd=wt)
 
