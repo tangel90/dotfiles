@@ -1,0 +1,3 @@
+name: table-breaks
+version: "1.0"
+description: Keep the line breaks of tables too wide for the pane, which Hermes shows as Header-value blocks
