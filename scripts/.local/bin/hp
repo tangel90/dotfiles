@@ -524,6 +524,30 @@ def take_over_background(sid):
     return True
 
 
+def resume_flags(src, sid):
+    """The flags a chat was started with that a bare --resume would drop: its
+    agent definition (the transcript's last agent-setting record) and, for a
+    ux-designer, the prototypes repo that lead start adds (the path in the
+    untracked ~/.config/lead/prototypes-dir)."""
+    root = dict(chat_roots()).get(src)
+    f = next(root.glob(f"*/{sid}.jsonl"), None) if root else None
+    if not f:
+        return []
+    agent = None
+    for r in list(records(read_head(f))) + list(records(read_tail(f))):
+        if r.get("type") == "agent-setting" and r.get("agentSetting"):
+            agent = r["agentSetting"]
+    if not agent:
+        return []
+    flags = ["--agent", agent]
+    if agent == "ux-designer":
+        conf = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "lead" / "prototypes-dir"
+        proto = Path(conf.read_text().strip()).expanduser() if conf.is_file() and conf.read_text().strip() else None
+        if proto and proto.is_dir():
+            flags += ["--add-dir", str(proto)]
+    return flags
+
+
 def resume_chat(key, path):
     src, sid = key.split(":", 1)
     live = next((a for a in snapshot().get("agents", []) if (a.get("agent_session") or {}).get("value") == sid), None)
@@ -538,7 +562,7 @@ def resume_chat(key, path):
     root = git_root(path)
     ws = open_workspace(root, start=False)
     name = unique_name(known_names().get(sid) or project_name(root))
-    run_ha(ws, path, [*(["--host"] if src == "host" else []), name, "--resume", sid])
+    run_ha(ws, path, [*(["--host"] if src == "host" else []), name, *resume_flags(src, sid), "--resume", sid])
 
 
 def act(selection):

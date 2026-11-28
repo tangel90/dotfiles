@@ -97,6 +97,17 @@
         "hooks": [
           {
             "type": "command",
+            "command": "python3 \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/resume-flags.py\"",
+            "timeout": 10,
+            "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "^(startup|resume|clear|compact|fork)$",
+        "hooks": [
+          {
+            "type": "command",
             "command": "[ ! -f '/home/thomas/.claude/hooks/herdr-agent-state.sh' ] || bash '/home/thomas/.claude/hooks/herdr-agent-state.sh' session",
             "timeout": 10
           }

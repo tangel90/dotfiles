@@ -367,7 +367,7 @@ def cmd_status(hub):
         tab = f" [{row['tab']}]" if row["tab"] else ""
         print(f"{row['name']:<24} {state:<8} {pane:<8} {sid[:8]:<8} {row['folder']} ({row['mode']}){tab}")
         # A host agent sprint started has its settings file on its command
-        # line; one herdr resumed bare (before hooks/resume-flags.py) lacks it.
+        # line; one herdr resumed bare (before the resume-flags.py hook) lacks it.
         if a and row["mode"] == "host" and cmdlines is not None:
             mine = str(STATE / mangle(hub).strip("-") / f"{row['name']}.json")
             if not any(mine in c for c in cmdlines):

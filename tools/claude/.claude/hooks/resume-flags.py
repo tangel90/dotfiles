@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""SessionStart hook for sprint agents (roles/lead.json and worker.json).
+"""SessionStart hook for every host Claude in herdr (user settings.json).
 
 After a herdr server or machine restart, herdr resumes each agent with a bare
-`claude --resume <sid>`, which drops the flags sprint started it with
-(--settings, --plugin-dir, --append-system-prompt-file, --add-dir, --model):
-workers lose ticket access and their denies, leads their rules and hooks
-(2026-11-20). This reports a resume command with those flags to herdr, as
+`claude --resume <sid>`, which drops the flags it was started with
+(--agent, --add-dir, --settings, --plugin-dir, --append-system-prompt-file,
+--model): sprint workers lost ticket access and their denies, leads their
+rules and hooks (2026-11-20), a ux-designer its agent definition and the
+prototypes repo (2026-11-29). First wired for sprint agents only. This reports a resume command with those flags to herdr, as
 hooks/dclaude-resume.sh does for dclaude: from herdr's own source
 (herdr:claude) and after its report, hence the wait and the later seq.
 
