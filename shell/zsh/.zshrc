@@ -137,6 +137,14 @@ function yazi-cwd() {
     rm -f -- "$tmp"
 }
 
+# timer 5m [message]: a desktop notification after the time (90s, 25m, 1h),
+# kept until dismissed. A systemd user timer, so closing the shell is fine.
+function timer() {
+    [ -n "$1" ] || { echo "usage: timer 5m [message]" >&2; return 2; }
+    systemd-run --user --quiet --on-active="$1" notify-send -u critical "Timer ($1)" "${2:-$1 are up}" &&
+        echo "timer: $1 from $(date +%H:%M)"
+}
+
 function load-nvm() {
   if [ -n $NVM_DIR ]; then
     [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
