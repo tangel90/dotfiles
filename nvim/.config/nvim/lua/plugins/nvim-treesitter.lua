@@ -64,6 +64,11 @@ return {
       -- no nvim-treesitter, maybe fresh install
       if not ok then return end
 
+      -- The main branch builds parsers with the tree-sitter CLI. Without it
+      -- (the Pi; Debian's 0.22 is too old anyway) every start retried the
+      -- downloads and failed, so only install where the CLI exists.
+      if vim.fn.executable 'tree-sitter' == 0 then return end
+
       nvim_treesitter.install(ensure_installed)
     end,
   },
