@@ -26,6 +26,20 @@ if vim.fn.has 'wsl' == 1 then
         },
         cache_enabled = 0,
     }
+elseif vim.env.SSH_TTY and not vim.env.WAYLAND_DISPLAY and not vim.env.DISPLAY then
+    -- Over ssh (the Pi, the VPS) the clipboard is the desktop's: yanks go to
+    -- the terminal with OSC 52. nvim only picks OSC 52 by itself when the
+    -- terminal answers its capability query, which herdr and ssh don't pass
+    -- back, so set it here. Terminals don't let programs read the clipboard,
+    -- so `p` pastes nvim's own last yank; paste from the desktop with the
+    -- terminal's ctrl+shift+v in insert mode.
+    local osc52 = require 'vim.ui.clipboard.osc52'
+    local function paste() return { vim.fn.split(vim.fn.getreg '', '\n'), vim.fn.getregtype '' } end
+    vim.g.clipboard = {
+        name = 'OSC 52',
+        copy = { ['+'] = osc52.copy '+', ['*'] = osc52.copy '*' },
+        paste = { ['+'] = paste, ['*'] = paste },
+    }
 end
 
 -- Enable break indent
