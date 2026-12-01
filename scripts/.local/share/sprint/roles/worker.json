@@ -1,5 +1,6 @@
 {
   "model": "sonnet",
+  "outputStyle": "Worker",
   "permissions": {
     "additionalDirectories": [
       "{{HUB_PATH}}/tickets"
