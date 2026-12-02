@@ -1,11 +1,41 @@
 {
   "sandbox": {
-    "excludedCommands": ["sprint *"]
+    "excludedCommands": [
+      "sprint *",
+      "hmail *"
+    ]
   },
   "hooks": {
-    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "python3 \"$HOME/.local/share/sprint/hooks/lead-context.py\" prompt"}]}],
-    "Stop": [{"hooks": [{"type": "command", "command": "python3 \"$HOME/.local/share/sprint/hooks/lead-context.py\" stop"}]}],
-    "PreCompact": [{"hooks": [{"type": "command", "command": "python3 \"$HOME/.local/share/sprint/hooks/lead-context.py\" precompact"}]}]
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.local/share/sprint/hooks/lead-context.py\" prompt"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.local/share/sprint/hooks/lead-context.py\" stop"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.local/share/sprint/hooks/lead-context.py\" precompact"
+          }
+        ]
+      }
+    ]
   },
   "permissions": {
     "allow": [
@@ -19,7 +49,8 @@
       "Bash(herdr agent prompt *)",
       "Bash(herdr agent wait *)",
       "Edit(/{{HUB_PATH}}/tickets/**)",
-      "Edit(/{{HUB_PATH}}/docs/**)"
+      "Edit(/{{HUB_PATH}}/docs/**)",
+      "Bash(hmail send *)"
     ],
     "deny": [
       "Bash(sprint init*)",

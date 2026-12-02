@@ -63,3 +63,4 @@ When asked to add or retire workers on an existing hub:
 - A new agent needs a sessions.tsv entry (`sprint sync`) right after it is up, or a restart starts fresh.
 - Briefs tell workers to stop when a commit hook fails, never commit past it.
 - Recurring permission dialogs and settings problems go to tool-agent; note them, don't work around them.
+- Message other agents (tool-agent, a hub's lead) with `hmail send NAME "..."`: it waits until the agent is idle and the human isn't typing there. `herdr agent prompt` only as a fallback when hmail fails.

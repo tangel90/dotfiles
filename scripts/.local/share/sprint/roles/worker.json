@@ -7,7 +7,8 @@
     ],
     "allow": [
       "Edit(/{{HUB_PATH}}/tickets/**)",
-      "Bash(herdr agent prompt *)"
+      "Bash(herdr agent prompt *)",
+      "Bash(hmail send *)"
     ],
     "deny": [
       "EnterWorktree",
@@ -20,6 +21,11 @@
       "Bash(* close *)",
       "Bash(herdr server *)",
       "Bash(herdr worktree *)"
+    ]
+  },
+  "sandbox": {
+    "excludedCommands": [
+      "hmail *"
     ]
   }
 }
