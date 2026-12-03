@@ -720,7 +720,9 @@ def cmd_ship(a):
             merged = quiet(["git", "rev-parse", "--short", "HEAD"], cwd=root)[1]
         else:
             say(f"+ main checkout is on {current}, not {default}: skipping git pull")
-            merged = quiet(["git", "rev-parse", "--short", f"origin/{default}"], cwd=root)[1]
+        # merge_commit is the local squash commit when we pulled it above; on
+        # a main checkout that isn't on the default branch we deliberately
+        # don't pull, so record the merge with a '-' rather than a stale sha.
         emit("merged", tid, actor, root / "tickets", url=url, merge_commit=merged or "-")
 
     for x in herdr_agents():

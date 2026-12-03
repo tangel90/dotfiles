@@ -113,7 +113,7 @@ Append with the `tickets.py event` subcommand, which validates one line and refu
 
     python3 -I ~/.agents/skills/tickets/tickets.py --dir <tickets-folder> event status AW-2 lead old=review new=done
 
-`lead start`, `lead ship` and the reviewer call it themselves. Each event is appended after the step it describes succeeds. `tickets.py check` ignores events.jsonl as a ticket (it globs `*.md`) but validates every line of it. Status transitions made through `lead` are recorded; a hand edit of a ticket's `Status:` line is not, so prefer a `tickets.py event status` line when changing status outside `lead`.
+`lead start`, `lead ship` and the reviewer call it themselves. Each event is appended after the step it describes succeeds. A `merged` event's `merge_commit` is the squash commit's short sha; when the main checkout is not on the default branch lead does not pull, so it is `-`. `tickets.py check` ignores events.jsonl as a ticket (it globs `*.md`) but validates every line of it. Status transitions made through `lead` are recorded; a hand edit of a ticket's `Status:` line is not, so prefer a `tickets.py event status` line when changing status outside `lead`.
 
 ## Writers
 
