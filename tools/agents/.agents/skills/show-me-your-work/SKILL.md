@@ -3,7 +3,7 @@ name: show-me-your-work
 description: Keep a reviewable decision trail for long-running or unattended work, as a TSV log with one row per decision (what, why, evidence, result), audited against the transcript and reviewed by a second model before handing back. Use for /show-me-your-work, or when agents work on something for hours without the human watching.
 ---
 
-<!-- From pstack by Lauren Tan (poteto), MIT License (LICENSE beside this file), via github.com/backnotprop/pstack @ a6342de. Changed: model invocation enabled, Cursor/Pi/Codex specifics and poteto-mode references replaced, log.sh path made absolute. -->
+<!-- From pstack by Lauren Tan (poteto), MIT License (LICENSE beside this file), via github.com/backnotprop/pstack @ a6342de. Changed: model invocation enabled, Cursor/Pi/Codex specifics and poteto-mode references replaced, log.sh path made absolute, the independent review always a fresh Claude subagent on a different Claude model (no other model family). -->
 
 # Show me your work
 
@@ -65,7 +65,7 @@ Correct the log, not the story. The audit never edits or removes a row, even an 
 
 ## Independent review of the trail
 
-Before handing back, have someone other than you read the trail. Self-review is not a substitute. Prefer a different model family when one is available on this machine (for example through `codex` or `opencode`); otherwise spawn a fresh Claude subagent that gets only the log and the transcript path, and say so. It doesn't redo the work; it scans for what the human should look at:
+Before handing back, have someone other than you read the trail. Self-review is not a substitute. Spawn a fresh Claude subagent (Agent tool) that gets only the log's path and the transcript's path, nothing of your reasoning, and run it on a different Claude model than your own, so the read stays independent: `model: sonnet` when you run on Opus, `model: opus` when you run on Sonnet or Haiku. Don't try other tools or harnesses for this. It doesn't redo the work; it scans for what the human should look at:
 
 - Decisions logged with weak or absent evidence.
 - Verification steps skipped or claimed without proof in the transcript.
