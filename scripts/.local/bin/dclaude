@@ -130,6 +130,23 @@ elif [ -f "$HOME/.claude/.credentials.json" ]; then
     mounts+=(--mount "type=bind,source=$HOME/.claude/.credentials.json,target=$HOME/.claude/.credentials.json")
 fi
 
+# agent-metrics' collector hook (in the user settings, guarded by the file's
+# presence) logs container sessions too. The repo isn't mounted: a writable
+# mount of code the host runs would be a way out (see above), and --mount has
+# no readonly. Its one standard-library file is copied in at the same absolute
+# path each run; the log folder is mounted writable, data only.
+metrics_src=${AGENT_METRICS_SRC:-$HOME/projects/agent-metrics/src/agent_metrics}
+if [ -f "$metrics_src/collector.py" ]; then
+    metrics_copy=$data/agent-metrics
+    metrics_log=${XDG_STATE_HOME:-$HOME/.local/state}/agent-metrics
+    mkdir -p "$metrics_copy" "$metrics_log"
+    cp -f "$metrics_src/collector.py" "$metrics_copy/collector.py"
+    mounts+=(
+        --mount "type=bind,source=$metrics_copy,target=$metrics_src"
+        --mount "type=bind,source=$metrics_log,target=$HOME/.local/state/agent-metrics"
+    )
+fi
+
 devcontainer up "${dc_args[@]}" "${up_args[@]}" "${mounts[@]}" >/dev/null
 
 # Continue the latest session by default, like `claude -c`, but only when there
