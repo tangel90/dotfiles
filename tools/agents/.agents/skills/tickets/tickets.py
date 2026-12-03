@@ -6,11 +6,15 @@
   tickets.py triage                       needs-triage, needs-info, files with a bad/missing Status
   tickets.py show ID                      print one ticket (ID: RDS-7, RDS-007, 7 or JIRA-RDS-1234)
   tickets.py next-id [--prefix P]         next free id, e.g. RDS-012
-  tickets.py check                        format problems (missing fields, unknown blockers, ...)
+  tickets.py event EVENT TICKET ACTOR [k=v ...]   append one validated line to events.jsonl
+  tickets.py check                        format problems (missing fields, unknown blockers, bad events.jsonl, ...)
 
-Finds the tickets/ folder by walking up from the current directory (or --dir).
+Read-only queries; event appends one line to tickets/events.jsonl. Both find
+the tickets/ folder by walking up from the current directory (or --dir).
 """
 import argparse
+import datetime
+import json
 import re
 import sys
 from pathlib import Path
@@ -19,6 +23,19 @@ STATUSES = ["needs-triage", "needs-info", "ready-for-agent", "ready-for-human", 
 CLOSED = {"wontfix", "done"}
 CATEGORIES = {"bug", "enhancement"}
 FIELDS = ["Why", "Cost", "Decide", "Status", "Category", "Owner", "Area", "Blocked by", "Branch", "PR", "Intent"]
+# events.jsonl schema: one JSON object per line, append-only. Every line has
+# ts (ISO 8601 UTC), ticket (id as written in prompts), event, actor; each
+# event adds its own payload fields. Shared by the event writer and check so
+# a line we append always passes check.
+EVENTS = {
+    "claimed": ("worker", "role", "engine", "model", "agent_hash", "branch", "worktree"),
+    "review-round": ("round", "commit", "important", "nit", "verdict"),
+    "pr-opened": ("url",),
+    "merged": ("url", "merge_commit"),
+    "status": ("old", "new"),
+}
+EVENT_COMMON = ("ts", "ticket", "event", "actor")
+EVENT_INT = {"round", "important", "nit"}
 # local: RDS-007-slug.md; Jira mirror: JIRA-<jira key>-slug.md, e.g. JIRA-RDS-1234-slug.md
 NAME_RE = re.compile(r"^((?:JIRA-)?[A-Z][A-Z0-9]*)-(\d+)-[a-z0-9-]+\.md$")
 ID_RE = re.compile(r"^((?:JIRA-)?[A-Z][A-Z0-9]*)-0*(\d+)$")
@@ -93,6 +110,66 @@ def line(t, by_id, prefix):
     return f"{t["label"]:<14} {t['status'] or '?':<16} {t['title']}" + (f"  ({'; '.join(extra)})" if extra else "")
 
 
+def event_problems(obj):
+    """Problems with one event object ([] means a valid line)."""
+    if not isinstance(obj, dict):
+        return ["not a JSON object"]
+    probs = []
+    for k in EVENT_COMMON:
+        if not isinstance(obj.get(k), str) or not obj[k]:
+            probs.append(f"missing or empty {k}")
+    ev = obj.get("event")
+    if ev not in EVENTS:
+        probs.append(f"unknown event {ev!r}")
+        return probs
+    for k in EVENTS[ev]:
+        if k not in obj or obj[k] == "" or obj[k] is None:
+            probs.append(f"missing {k}")
+    for k in EVENT_INT & set(EVENTS[ev]):
+        v = obj.get(k)
+        if not (isinstance(v, int) and not isinstance(v, bool) and v >= 0):
+            probs.append(f"{k} must be a non-negative integer")
+    if ev == "status":
+        if obj.get("new") not in STATUSES:
+            probs.append(f"new {obj.get('new')!r} not one of {', '.join(STATUSES)}")
+        for k in ("old", "new"):
+            v = obj.get(k)
+            if not isinstance(v, str) or not v:
+                probs.append(f"{k} must be a non-empty string")
+    return probs
+
+
+def append_event(d, event, ticket, actor, pairs):
+    """Validate one event and append it to tickets/events.jsonl as a single
+    complete line (one write under O_APPEND, so a failure leaves no half
+    line). ts is always the current UTC time."""
+    if not norm_id(ticket, None):
+        sys.exit(f"event: {ticket!r} is not a ticket id like AW-2")
+    payload = {}
+    for p in pairs:
+        if "=" not in p:
+            sys.exit(f"event: payload {p!r} is not key=value")
+        k, _, v = p.partition("=")
+        k = k.strip()
+        if not k or k in EVENT_COMMON or k in payload:
+            sys.exit(f"event: bad or duplicate key {k!r}")
+        if k in EVENT_INT:
+            try:
+                v = int(v)
+            except ValueError:
+                sys.exit(f"event: {k} must be an integer, got {v!r}")
+        payload[k] = v
+    ts = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    obj = {"ts": ts, "ticket": ticket, "event": event, "actor": actor, **payload}
+    probs = event_problems(obj)
+    if probs:
+        sys.exit("event: refusing to append a malformed line:\n  " + "\n  ".join(probs))
+    line = json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
+    with (d / "events.jsonl").open("a", encoding="utf-8") as f:
+        f.write(line + "\n")  # one complete line, one write
+    print(line)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dir", type=Path, help="hub folder or its tickets/ folder (default: walk up from cwd)")
@@ -109,6 +186,11 @@ def main():
     sh.add_argument("id")
     ni = sub.add_parser("next-id")
     ni.add_argument("--prefix")
+    ev = sub.add_parser("event", help="append one validated line to tickets/events.jsonl")
+    ev.add_argument("event", choices=sorted(EVENTS))
+    ev.add_argument("ticket", help="ticket id as written in prompts, e.g. AW-2")
+    ev.add_argument("actor", help="who writes the event (herdr agent name, or lead)")
+    ev.add_argument("payload", nargs="*", help="key=value fields for this event")
     sub.add_parser("check")
     a = ap.parse_args()
 
@@ -117,6 +199,9 @@ def main():
         d = d / "tickets"
     if not d.is_dir():
         sys.exit(f"no folder {d}")
+    if a.cmd == "event":
+        append_event(d, a.event, a.ticket, a.actor, a.payload)
+        return
     ts = load(d)
     by_id = {t["id"]: t for t in ts}
     local = [t for t in ts if t["file_ok"] and not t["id"].startswith("JIRA-")]
@@ -194,6 +279,22 @@ def main():
             for p in probs:
                 print(f"{t['path'].name}: {p}")
                 bad += 1
+        # events.jsonl is an append-only log, not a ticket: load() skips it
+        # (it globs *.md). Validate its lines here so a hand edit is caught.
+        ev_path = d / "events.jsonl"
+        if ev_path.is_file():
+            for n, raw in enumerate(ev_path.read_text(encoding="utf-8").splitlines(), 1):
+                if not raw.strip():
+                    continue
+                try:
+                    obj = json.loads(raw)
+                except ValueError as e:
+                    print(f"events.jsonl: line {n}: invalid JSON ({e})")
+                    bad += 1
+                    continue
+                for p in event_problems(obj):
+                    print(f"events.jsonl: line {n}: {p}")
+                    bad += 1
         sys.exit(1 if bad else 0)
 
 
