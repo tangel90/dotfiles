@@ -1,6 +1,6 @@
 ---
 name: tickets
-description: Ticket files in a project's tickets/ folder (tickets/<P>-NNN-*.md, Jira mirrors JIRA-*.md) - format, statuses, ownership, and the query script for open work. Use when reading, writing, claiming, commenting on or closing a ticket, or finding work - the frontier, what an agent owns, what waits on the human.
+description: Ticket files in a project's tickets/ folder (tickets/<P>-NNN-*.md, Jira mirrors JIRA-*.md) - format, statuses, ownership, the query script for open work, and the append-only events.jsonl log. Use when reading, writing, claiming, commenting on or closing a ticket, recording a ticket event, or finding work - the frontier, what an agent owns, what waits on the human.
 ---
 
 # Tickets
@@ -89,6 +89,31 @@ Write these three lines with the unslop skill: plain words, the concrete situati
 - **Progress**: tick acceptance criteria in the Brief as they are met and verified; `Status: review` when it's handed to review, with Branch and PR filled in.
 - **Close**: `Status: done` plus a comment naming the commits (`dbt-core 285b8ca`) or the merged PR, and what was deployed where. A closed ticket stays in the folder: the folder is the history.
 - **Split or merge**: new tickets for the parts, a comment on the old one pointing to them, old one `wontfix`.
+
+## Event log
+
+`tickets/events.jsonl` is an append-only log beside the ticket files, untracked like the tickets themselves (the whole `tickets/` folder is excluded from git). One JSON object per line, stdlib-parseable, no prose: the report reads it for exact review rounds, real times and the team behind each ticket. Never rewrite a line; append only. Every line carries:
+
+- `ts`: ISO 8601 UTC, e.g. `2026-12-04T10:23:45Z`.
+- `ticket`: the id as written in prompts, e.g. `AW-2` (short, not the padded `AW-002` of the filename).
+- `event`: one of the v1 events below.
+- `actor`: who wrote the line — a herdr agent name, or `lead`.
+
+v1 events and their payload fields:
+
+| event | written by | payload |
+|---|---|---|
+| `claimed` | `lead start` | `worker`, `role`, `engine`, `model`, `agent_hash` (sha256 of the role file the worker was started with), `branch`, `worktree` |
+| `review-round` | the reviewer, alongside its report | `round`, `commit`, `important`, `nit`, `verdict` (`approved` or `changes-requested`) |
+| `pr-opened` | `lead ship` | `url` |
+| `merged` | `lead ship`, only when it merged here | `url`, `merge_commit` |
+| `status` | `lead start` / `lead ship` on a Status change | `old`, `new` |
+
+Append with the `tickets.py event` subcommand, which validates one line and refuses a malformed one (so no half-written event), e.g.:
+
+    python3 -I ~/.agents/skills/tickets/tickets.py --dir <tickets-folder> event status AW-2 lead old=review new=done
+
+`lead start`, `lead ship` and the reviewer call it themselves. Each event is appended after the step it describes succeeds. `tickets.py check` ignores events.jsonl as a ticket (it globs `*.md`) but validates every line of it. Status transitions made through `lead` are recorded; a hand edit of a ticket's `Status:` line is not, so prefer a `tickets.py event status` line when changing status outside `lead`.
 
 ## Writers
 
