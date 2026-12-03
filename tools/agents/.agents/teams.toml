@@ -41,6 +41,10 @@ label = "Opus"
 model = "opus"
 label = "Opus"
 
+[claude.roles.presenter]
+model = "opus"
+label = "Opus"
+
 [claude.roles.project-manager]
 tools = "Read, Write, Edit, Bash, Glob, Grep"
 
