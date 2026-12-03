@@ -65,12 +65,21 @@ lead still writes the PR body, the merge message and its Comments itself.
         requests), then removes the worktrees there, the branch and the
         abox lines.
 
+Both calls append one line per event to tickets/events.jsonl (AW-002):
+start a `claimed` (worker, role, engine, model, sha256 of the role file,
+branch, worktree) and a `status` event; ship a `pr-opened`, a `merged` (only
+when it merged here) and a `status` event. Each is appended through
+tickets.py's event subcommand after the step it describes succeeds, so a
+failed step leaves no half-written event. The log is append-only, so events
+are also written under --dry-run (whose proof runs against a scratch project).
+
 Never force-pushes, never pushes to the default branch. Restarting services
 and anything that needs judgment stay with the lead.
 """
 
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -78,6 +87,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from pathlib import Path
 
 ROLES = {  # role: (agent prefix, worktree prefix, branch prefix)
@@ -86,8 +96,18 @@ ROLES = {  # role: (agent prefix, worktree prefix, branch prefix)
     "ux-designer": ("ux-", "design-", "design-"),
     "reviewer": ("rev-", None, None),
 }
-TICKETS_PY = Path.home() / ".claude/skills/tickets/tickets.py"
 DRY = False
+
+
+def tickets_py():
+    """The tickets skill's script. ~/.agents/skills is stowed for every
+    harness; ~/.claude/skills is where setup-agents links it for Claude."""
+    home = Path.home()
+    for p in (home / ".agents/skills/tickets/tickets.py",
+              home / ".claude/skills/tickets/tickets.py"):
+        if p.is_file():
+            return p
+    return None
 
 
 def say(msg):
@@ -176,13 +196,53 @@ def add_comment(path, who, text):
 
 
 def check_ticket(root, path):
-    if not TICKETS_PY.is_file():
+    script = tickets_py()
+    if not script:
         return
-    _, out = quiet([sys.executable, str(TICKETS_PY), "--dir", str(root / "tickets"), "check"])
+    _, out = quiet([sys.executable, str(script), "--dir", str(root / "tickets"), "check"])
     mine = [l for l in out.splitlines() if l.startswith(path.name + ":")]
     if mine:
         sys.exit("lead: tickets.py check:\n" + "\n".join(mine))
     say(f"+ tickets.py check: {path.name} ok")
+
+
+def sha256(path):
+    """sha256 of the role file the worker is started with; '-' if it is
+    missing, so a fixture or dry-run still produces a well-formed event."""
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return "-"
+
+
+def frontmatter_model(path):
+    """The model: line in an agent definition's header, or ''."""
+    try:
+        text = Path(path).read_text()
+    except OSError:
+        return ""
+    if not text.startswith("---") or text.count("---") < 2:
+        return ""
+    for line in text.split("---", 2)[1].splitlines():
+        if line.strip().startswith("model:"):
+            return line.partition(":")[2].strip()
+    return ""
+
+
+def emit(event, tid, actor, tickets_dir, **payload):
+    """Append one event through tickets.py's event subcommand. Also runs
+    under --dry-run (mutate=False keeps run() from skipping it): AW-002's
+    proof is a dry-run against a scratch project, and the log is append-only.
+    A real step that fails (run(check=True)) exits before this is reached, so
+    no failed step leaves a half-written event."""
+    script = tickets_py()
+    if not script:
+        say(f"+ event {event}: no tickets.py found; skipping")
+        return
+    cmd = [sys.executable, str(script), "--dir", str(tickets_dir),
+           "event", event, tid, actor]
+    cmd += [f"{k}={v}" for k, v in payload.items()]
+    run(cmd, mutate=False)
 
 
 def herdr_agents():
@@ -497,13 +557,15 @@ def cmd_start(a):
 
     if engine == "pi":
         f, model, thinking = pi_role(a.role, root)
+        claimed_model, claimed_role_file = model, f  # the --append-system-prompt role file
         args = ["--model", model] + (["--thinking", thinking] if thinking else [])
         args += ["--append-system-prompt", str(f)]
         # In the abox sandbox, like the OpenCode workers.
         run(["ha", "--host", "--kind", "pi", "--typed", "--tab", "workers", name,
              "abox", "pi", *args], cwd=wt)
     elif engine == "codex":
-        codex_role(a.role)
+        claimed_role_file = codex_role(a.role)
+        claimed_model = tomllib.loads(claimed_role_file.read_text()).get("model", "")
         # In the abox sandbox, which replaces Codex's own (bubblewrap doesn't
         # nest it); --no-daemon keeps each worker in its own process, so no
         # shared Codex server runs with one box's rights for another.
@@ -523,11 +585,15 @@ def cmd_start(a):
         if not agent_file.is_file():
             sys.exit(f"lead: no OpenCode agent {agent_file}; --engine opencode works for: "
                      + ", ".join(sorted(x.stem for x in agent_file.parent.glob("*.md"))))
+        claimed_model, claimed_role_file = frontmatter_model(agent_file), agent_file
         write_opencode_config(root, wt, a.role)
         # In the abox sandbox: OpenCode has no sandbox of its own.
         run(["ha", "--host", "--kind", "opencode", "--typed", "--tab", "workers", name,
              "abox", "opencode", "--standalone"], cwd=wt)
     else:
+        claude_agent = Path.home() / ".claude/agents" / f"{a.role}.md"
+        claimed_model = a.model or frontmatter_model(claude_agent)
+        claimed_role_file = claude_agent
         extra = [x for d in add_dirs for x in ("--add-dir", str(d))]
         extra += ["--model", a.model] if a.model else []
         run(["ha", "--host", "--tab", "workers", name, "--agent", a.role, *extra], cwd=wt)
@@ -547,8 +613,19 @@ def cmd_start(a):
     else:
         send_pointer(name, msg)
 
+    # Record the claim after the worker started and took the pointer. The
+    # agent-definition hash is the sha256 of the role file handed to that
+    # engine (pi: --append-system-prompt; opencode: .opencode/agents;
+    # codex: ~/.codex/ROLE.config.toml; claude: ~/.claude/agents), so the report can tell which role text ran.
+    actor = my_name() or "lead"
+    emit("claimed", tid, actor, root / "tickets",
+         worker=name, role=a.role, engine=engine, model=claimed_model,
+         agent_hash=sha256(claimed_role_file), branch=branch, worktree=str(wt))
+
     if a.role != "reviewer":
+        old = header(ticket).get("Status", "") or "-"
         set_fields(ticket, {"Status": "in-progress", "Owner": name, "Branch": branch})
+        emit("status", tid, actor, root / "tickets", old=old, new="in-progress")
         check_ticket(root, ticket)
     say(f"{name} {pane or '(dry run)'}")
 
@@ -573,6 +650,7 @@ def cmd_ship(a):
     root = repo_root()
     tid, ticket = find_ticket(root, a.id)
     f = header(ticket)
+    actor = my_name() or "lead"
     branch = f.get("Branch", "")
     if not branch.startswith("agent/"):
         sys.exit(f"lead: {ticket.name} has no Branch: agent/... line")
@@ -620,10 +698,12 @@ def cmd_ship(a):
 
     run(["git", "push", "-u", "origin", branch], cwd=root)
     url = f.get("PR", "")
-    if not url.startswith("http"):
+    created = not url.startswith("http")
+    if created:
         url = run(["gh", "pr", "create", "--head", branch, "--base", default,
                    "--title", f"{title} ({tid})", "--body-file", a.body], cwd=root, capture=True) or "(dry run)"
         say(f"+ PR {url}")
+        emit("pr-opened", tid, actor, root / "tickets", url=url)
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as tmp:
         tmp.write(f"Review ({tid}), from the ticket:\n\n{review}\n")
     run(["gh", "pr", "comment", url, "--body-file", tmp.name], cwd=root)
@@ -640,6 +720,8 @@ def cmd_ship(a):
             merged = quiet(["git", "rev-parse", "--short", "HEAD"], cwd=root)[1]
         else:
             say(f"+ main checkout is on {current}, not {default}: skipping git pull")
+            merged = quiet(["git", "rev-parse", "--short", f"origin/{default}"], cwd=root)[1]
+        emit("merged", tid, actor, root / "tickets", url=url, merge_commit=merged or "-")
 
     for x in herdr_agents():
         n = x.get("name") or ""
@@ -663,8 +745,10 @@ def cmd_ship(a):
         if not DRY:
             state.unlink()
 
-    set_fields(ticket, {"Status": "done" if merging else "review", "PR": url, "Owner": "lead"})
-    add_comment(ticket, my_name() or "lead", f"shipped: PR {url}" + (f", squash-merged as {merged}" if merged else ", merged" if merging else ", waiting for Thomas to merge")
+    new_status = "done" if merging else "review"
+    set_fields(ticket, {"Status": new_status, "PR": url, "Owner": "lead"})
+    emit("status", tid, actor, root / "tickets", old=f.get("Status", "") or "-", new=new_status)
+    add_comment(ticket, actor, f"shipped: PR {url}" + (f", squash-merged as {merged}" if merged else ", merged" if merging else ", waiting for Thomas to merge")
                 + "; workers closed, worktrees removed.")
     check_ticket(root, ticket)
     deploy = merging and "\n## Deploy" in rules
