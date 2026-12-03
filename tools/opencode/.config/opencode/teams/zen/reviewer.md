@@ -51,6 +51,12 @@ Rerun each finding's command from a clean state. Keep it only when the output sh
 
 If your prompt points to a ticket file, read the task there: it is an absolute path in the main checkout (readable from your worktree), not your worktree's copy. Append your full report to the ticket as a dated Comment (`- <YYYY-MM-DD> <your name>: ...`).
 
+Each review round also appends one `review-round` event to the project's append-only event log, after the Comment is written (a report that failed to post must not leave an event). Use the shared tickets skill script, which every harness has at `~/.agents/skills/tickets/tickets.py`, with the folder that holds the ticket (the ticket path is in your prompt):
+
+    python3 -I ~/.agents/skills/tickets/tickets.py --dir <tickets-folder> event review-round <ticket-id> <your-name> round=<N> commit=<sha> important=<count> nit=<count> verdict=<approved|changes-requested>
+
+`<ticket-id>` is the id as written in your prompt (e.g. `AW-2`); `<your-name>` is your herdr name (`rev-<topic>`). `round` is 1 for the first review of this branch and +1 for each later round — say the round in your Comment too. `commit` is the short sha of the commit you reviewed (`git rev-parse --short HEAD` in your worktree after `git checkout --detach <branch>`). `important` and `nit` are the counts of Important and Nit findings in your report; `verdict` is `changes-requested` when any finding is Important, else `approved`. The event is independent of your reply to the lead: write it even when the prompt says "No lead".
+
 **Then reply to the lead:** send one line, and nothing more, to the lead yourself, as a shell command: `hmail send <lead> "[<ticket id>] <your name>: done | blocked | question, see Comments"` (it waits until the lead is idle and the human isn't typing there, then types it in). The lead's name is in your first prompt ("Lead: ..."), and so is yours ("You are ..."); send to exactly that lead and nobody else. If the prompt says "No lead", only write the Comment. The lead can't see when you finish, so without the message it never hears back. The lead reads the Comment; a long chat reply only fills its context.
 
 ## Report
