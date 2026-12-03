@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Query a project's ticket files (tickets/<PREFIX>-NNN-<slug>.md). Read-only, stdlib only.
+"""Query and record a project's ticket files (tickets/<PREFIX>-NNN-<slug>.md). Stdlib only.
 
   tickets.py open     [--owner NAME] [--status S] [--area A] [--oneline]
   tickets.py frontier [--area A]          ready-for-agent, unclaimed, every blocker done
   tickets.py triage                       needs-triage, needs-info, files with a bad/missing Status
   tickets.py show ID                      print one ticket (ID: RDS-7, RDS-007, 7 or JIRA-RDS-1234)
   tickets.py next-id [--prefix P]         next free id, e.g. RDS-012
-  tickets.py event EVENT TICKET ACTOR [k=v ...]   append one validated line to events.jsonl
+  tickets.py event EVENT TICKET ACTOR [k=v ...] [--validate]   append one validated line to events.jsonl
+  tickets.py status ID NEW [--actor NAME] change a ticket's Status and record the transition
   tickets.py check                        format problems (missing fields, unknown blockers, bad events.jsonl, ...)
 
-Read-only queries; event appends one line to tickets/events.jsonl. Both find
-the tickets/ folder by walking up from the current directory (or --dir).
+Queries are read-only; event appends one line to tickets/events.jsonl, status
+edits a ticket file. All find the tickets/ folder by walking up from the
+current directory (or --dir).
 """
 import argparse
 import datetime
@@ -35,7 +37,8 @@ EVENTS = {
     "status": ("old", "new"),
 }
 EVENT_COMMON = ("ts", "ticket", "event", "actor")
-EVENT_INT = {"round", "important", "nit"}
+EVENT_INT = {"round", "important", "nit"}  # round >= 1, important/nit >= 0
+VERDICTS = {"approved", "changes-requested"}
 # local: RDS-007-slug.md; Jira mirror: JIRA-<jira key>-slug.md, e.g. JIRA-RDS-1234-slug.md
 NAME_RE = re.compile(r"^((?:JIRA-)?[A-Z][A-Z0-9]*)-(\d+)-[a-z0-9-]+\.md$")
 ID_RE = re.compile(r"^((?:JIRA-)?[A-Z][A-Z0-9]*)-0*(\d+)$")
@@ -111,24 +114,34 @@ def line(t, by_id, prefix):
 
 
 def event_problems(obj):
-    """Problems with one event object ([] means a valid line)."""
+    """Problems with one event object ([] means a valid line). Shared by the
+    writer and check, so a line we append always passes check."""
     if not isinstance(obj, dict):
         return ["not a JSON object"]
     probs = []
     for k in EVENT_COMMON:
         if not isinstance(obj.get(k), str) or not obj[k]:
             probs.append(f"missing or empty {k}")
+    t = obj.get("ticket")
+    if not isinstance(t, str) or norm_id(t, None) != t:
+        probs.append(f"ticket {t!r} is not a canonical id like AW-2")
     ev = obj.get("event")
     if ev not in EVENTS:
         probs.append(f"unknown event {ev!r}")
         return probs
+    extra = set(obj) - set(EVENT_COMMON) - set(EVENTS[ev])
+    if extra:
+        probs.append("unknown key(s) " + ", ".join(sorted(extra)))
     for k in EVENTS[ev]:
         if k not in obj or obj[k] == "" or obj[k] is None:
             probs.append(f"missing {k}")
     for k in EVENT_INT & set(EVENTS[ev]):
         v = obj.get(k)
-        if not (isinstance(v, int) and not isinstance(v, bool) and v >= 0):
-            probs.append(f"{k} must be a non-negative integer")
+        lo = 1 if k == "round" else 0
+        if not (isinstance(v, int) and not isinstance(v, bool) and v >= lo):
+            probs.append(f"{k} must be an integer >= {lo}")
+    if ev == "review-round" and obj.get("verdict") not in VERDICTS:
+        probs.append(f"verdict {obj.get('verdict')!r} not one of {', '.join(sorted(VERDICTS))}")
     if ev == "status":
         if obj.get("new") not in STATUSES:
             probs.append(f"new {obj.get('new')!r} not one of {', '.join(STATUSES)}")
@@ -139,35 +152,117 @@ def event_problems(obj):
     return probs
 
 
-def append_event(d, event, ticket, actor, pairs):
-    """Validate one event and append it to tickets/events.jsonl as a single
-    complete line (one write under O_APPEND, so a failure leaves no half
-    line). ts is always the current UTC time."""
-    if not norm_id(ticket, None):
-        sys.exit(f"event: {ticket!r} is not a ticket id like AW-2")
+def next_round(d, ticket):
+    """One past the review rounds already logged for this ticket (which has a
+    single worker branch), so a restarted reviewer need not count by hand."""
+    path = d / "events.jsonl"
+    n = 0
+    if path.is_file():
+        for raw in path.read_text(encoding="utf-8").split("\n"):
+            if not raw.strip():
+                continue
+            try:
+                obj = json.loads(raw)
+            except ValueError:
+                continue
+            if obj.get("event") == "review-round" and obj.get("ticket") == ticket:
+                n += 1
+    return n + 1
+
+
+def build_event(d, event, ticket, actor, pairs):
+    """Parse, normalise and validate one event; return (obj, json_line).
+    Exits on bad input, before anything is written."""
+    canonical = norm_id(ticket, None)
+    if canonical is None or canonical != ticket:
+        sys.exit(f"event: {ticket!r} is not a canonical ticket id like AW-2 "
+                 "(brackets, lowercase and padded forms are refused)")
     payload = {}
     for p in pairs:
         if "=" not in p:
             sys.exit(f"event: payload {p!r} is not key=value")
         k, _, v = p.partition("=")
         k = k.strip()
-        if not k or k in EVENT_COMMON or k in payload:
-            sys.exit(f"event: bad or duplicate key {k!r}")
+        if k in EVENT_COMMON:
+            sys.exit(f"event: {k!r} is a reserved common field")
+        if k not in EVENTS[event]:
+            sys.exit(f"event: unknown key {k!r} for {event} (allowed: {', '.join(EVENTS[event])})")
+        if k in payload:
+            sys.exit(f"event: duplicate key {k!r}")
         if k in EVENT_INT:
             try:
                 v = int(v)
             except ValueError:
                 sys.exit(f"event: {k} must be an integer, got {v!r}")
         payload[k] = v
+    if event == "review-round" and "round" not in payload:
+        payload["round"] = next_round(d, canonical)
     ts = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    obj = {"ts": ts, "ticket": ticket, "event": event, "actor": actor, **payload}
+    obj = {"ts": ts, "ticket": canonical, "event": event, "actor": actor, **payload}
     probs = event_problems(obj)
     if probs:
         sys.exit("event: refusing to append a malformed line:\n  " + "\n  ".join(probs))
-    line = json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
-    with (d / "events.jsonl").open("a", encoding="utf-8") as f:
-        f.write(line + "\n")  # one complete line, one write
+    # ensure_ascii escapes U+2028/U+2029/U+0085 and control chars, so a
+    # payload can never break the one-object-per-line framing.
+    return obj, json.dumps(obj, separators=(",", ":"), ensure_ascii=True)
+
+
+def write_event_line(d, line):
+    """Append one complete line (one write under O_APPEND). A hand edit can
+    drop the final newline; add one first so lines are never glued together."""
+    path = d / "events.jsonl"
+    prefix = ""
+    if path.is_file() and path.stat().st_size:
+        with path.open("rb") as f:
+            f.seek(-1, 2)
+            if f.read(1) != b"\n":
+                prefix = "\n"
+    with path.open("a", encoding="utf-8") as f:
+        f.write(prefix + line + "\n")
+
+
+def append_event(d, event, ticket, actor, pairs, validate=False):
+    """Validate one event and append it as a single complete line. --validate
+    checks the line without writing. A no-op status (old == new) is skipped."""
+    obj, line = build_event(d, event, ticket, actor, pairs)
+    if event == "status" and obj.get("old") == obj.get("new"):
+        print("event: no-op status transition, nothing appended")
+        return
+    if validate:
+        print("event: valid (nothing written): " + line)
+        return
+    write_event_line(d, line)
     print(line)
+
+
+def cmd_status(d, tid, new, actor):
+    """The Brief's status helper: change the Status: line and record the
+    transition in one path, so a hand edit of Status is never left unlogged."""
+    canonical = norm_id(tid, None)
+    if canonical is None or canonical != tid:
+        sys.exit(f"status: {tid!r} is not a canonical ticket id like AW-2")
+    hits = [t for t in load(d) if t["id"] == canonical]
+    if len(hits) != 1:
+        sys.exit(f"status: expected one ticket for {canonical}, found {len(hits)}")
+    path = hits[0]["path"]
+    lines = path.read_text(encoding="utf-8").splitlines()
+    end = next((i for i, l in enumerate(lines) if l.startswith("## ")), len(lines))
+    idx = old = None
+    for i in range(end):
+        k, sep, v = lines[i].partition(":")
+        if sep and not lines[i].startswith("#") and k.strip() == "Status":
+            idx, old = i, v.strip()
+            break
+    if idx is None:
+        sys.exit(f"status: {path.name} has no Status: line")
+    if old == new:
+        print(f"status: {path.name} already {new}; nothing to do")
+        return
+    obj, line = build_event(d, "status", canonical, actor, [f"old={old}", f"new={new}"])
+    lines[idx] = f"Status: {new}"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    write_event_line(d, line)
+    print(f"status: {path.name} {old} -> {new}")
 
 
 def main():
@@ -188,9 +283,14 @@ def main():
     ni.add_argument("--prefix")
     ev = sub.add_parser("event", help="append one validated line to tickets/events.jsonl")
     ev.add_argument("event", choices=sorted(EVENTS))
-    ev.add_argument("ticket", help="ticket id as written in prompts, e.g. AW-2")
+    ev.add_argument("ticket", help="canonical ticket id, e.g. AW-2 (brackets/lowercase/padded refused)")
     ev.add_argument("actor", help="who writes the event (herdr agent name, or lead)")
     ev.add_argument("payload", nargs="*", help="key=value fields for this event")
+    ev.add_argument("--validate", action="store_true", help="validate the line without writing it")
+    st = sub.add_parser("status", help="change a ticket's Status and record the transition")
+    st.add_argument("id", help="canonical ticket id, e.g. AW-2")
+    st.add_argument("new", choices=STATUSES)
+    st.add_argument("--actor", default="lead", help="who records the transition (default: lead)")
     sub.add_parser("check")
     a = ap.parse_args()
 
@@ -200,7 +300,10 @@ def main():
     if not d.is_dir():
         sys.exit(f"no folder {d}")
     if a.cmd == "event":
-        append_event(d, a.event, a.ticket, a.actor, a.payload)
+        append_event(d, a.event, a.ticket, a.actor, a.payload, validate=a.validate)
+        return
+    if a.cmd == "status":
+        cmd_status(d, a.id, a.new, a.actor)
         return
     ts = load(d)
     by_id = {t["id"]: t for t in ts}
@@ -283,7 +386,7 @@ def main():
         # (it globs *.md). Validate its lines here so a hand edit is caught.
         ev_path = d / "events.jsonl"
         if ev_path.is_file():
-            for n, raw in enumerate(ev_path.read_text(encoding="utf-8").splitlines(), 1):
+            for n, raw in enumerate(ev_path.read_text(encoding="utf-8").split("\n"), 1):
                 if not raw.strip():
                     continue
                 try:
