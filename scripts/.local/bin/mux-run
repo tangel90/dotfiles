@@ -10,13 +10,13 @@
 # With a FILE (nvim's <leader>rr passes the current buffer), `{}` in the
 # command becomes the path, otherwise the path is appended:
 #
-#     echo 'uv run python'        > .herdr-run  ->  uv run python path/to/buf.py
-#     echo 'uv run pytest {} -x'  > .herdr-run  ->  uv run pytest path/to/buf.py -x
+#     echo 'uv run python'        > .run-command  ->  uv run python path/to/buf.py
+#     echo 'uv run pytest {} -x'  > .run-command  ->  uv run pytest path/to/buf.py -x
 #
 # The command is resolved fresh on every press, from the pane's directory (or
 # the file's), first match wins:
 #
-#   1. .herdr-run          one line, the command (mirrors .herdr-start)
+#   1. .run-command          one line, the command (named after RUN_COMMAND)
 #   2. .tmux-run           the same, the older name
 #   3. RUN_COMMAND         from .envrc, read with `direnv exec`, which honours
 #                          `direnv allow` (plus RUN_DEFAULT_ARGS)
@@ -108,8 +108,8 @@ first_line() { grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$1" | head -1 }
 cmd=$exec_cmd args=
 if [[ -n $cmd ]]; then
     :
-elif [[ -r $dir/.herdr-run ]]; then
-    cmd=$(first_line "$dir/.herdr-run")
+elif [[ -r $dir/.run-command ]]; then
+    cmd=$(first_line "$dir/.run-command")
 elif [[ -r $dir/.tmux-run ]]; then
     cmd=$(first_line "$dir/.tmux-run")
 elif [[ -f $dir/.envrc ]] && (( $+commands[direnv] )); then
@@ -128,7 +128,7 @@ if [[ -z $cmd && -n $file ]]; then
         py) cmd=python3 ;; sh) cmd=sh ;; lua) cmd=lua ;; js) cmd=node ;;
     esac
 fi
-[[ -n $cmd ]] || die "no .herdr-run, .tmux-run, RUN_COMMAND, justfile or make run in ${dir:t}"
+[[ -n $cmd ]] || die "no .run-command, .tmux-run, RUN_COMMAND, justfile or make run in ${dir:t}"
 
 if [[ -n $file ]]; then
     if [[ $cmd == *'{}'* ]]; then cmd=${cmd//\{\}/${file:q}}; else cmd="$cmd ${file:q}"; fi

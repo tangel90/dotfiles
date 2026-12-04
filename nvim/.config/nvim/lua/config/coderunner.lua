@@ -103,7 +103,7 @@ function M.run(opts)
     if not opts.split or in_herdr then
         -- Hand it to mux-run, which owns the run tab/window: reuse, cd, and
         -- the prefix+r toggle, in herdr and tmux alike. --exec skips its own
-        -- resolution, so a project .herdr-run or RUN_COMMAND does not hijack
+        -- resolution, so a project .run-command or RUN_COMMAND does not hijack
         -- the interpreter.
         vim.system({ 'mux-run', '--exec', cmd, '--dir', dir }, { text = true }, function(res)
             if res.code ~= 0 then
