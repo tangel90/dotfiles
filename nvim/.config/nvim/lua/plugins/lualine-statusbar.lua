@@ -80,6 +80,17 @@ return {
                         },
                         color = { fg = '#e0def4', bg = '#282C34' },
                     },
+                    -- Snowflake target (config/snowtarget.lua): env/connection,
+                    -- red on staging, orange on admin.
+                    {
+                        function()
+                            return require('config.snowtarget').status()
+                        end,
+                        color = function()
+                            return require('config.snowtarget').status_color()
+                        end,
+                        padding = { left = 2, right = 1 },
+                    },
                 },
                 lualine_x = {},
                 lualine_y = {

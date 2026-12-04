@@ -105,155 +105,77 @@ local function query_out_path(sql_path, ext)
     return string.format('%s/%s_%s.%s', dir, stem, os.date '%Y%m%dT%H%M%S', ext)
 end
 
--- Persistent snowflake session: a reader process (started with <leader>rQ, or by
--- hand) sits on a FIFO and executes whatever is written to it, so session state
--- (USE WAREHOUSE, temp tables, …) survives between sends — unlike <leader>rs,
--- which is one `snow sql -f` invocation per run.
--- Override the paths/commands with vim.g.snow_session_fifo / vim.g.snow_session_cmd.
-local function snow_fifo()
-    return vim.g.snow_session_fifo or '/tmp/snow_session_tst.fifo'
-end
+-- Snowflake target (env + connection, one pair) and per-target FIFO sessions
+-- live in config/snowtarget.lua: :SnowUse dev|staging|admin, <leader>re cycles
+-- dev and staging, the status line shows the target.
+local snow = require 'config.snowtarget'
 
--- Queries under ~/data/snowflake/database_explorer are env-neutral: they write
--- {{ENV}}_RV.CORE.X so one tree serves dev/tst/prd, with direnv supplying ENV
--- per directory. snow-parquet does this substitution itself for `-f` runs, but
--- the FIFO session receives raw buffer text, so it has to happen here too.
--- Returns nil (and notifies) when ENV is missing rather than sending SQL that
--- would query `_RV.CORE.X` or, worse, the wrong environment.
--- Where ENV comes from, in order: the environment nvim inherited (direnv, when
--- nvim was launched from inside an env dir), an explicit :SnowEnv override, then
--- the nearest .envrc above cwd.
---
--- The buffer path is deliberately not a source. The explorer tree is one shared
--- directory symlinked into dev/tst/prd, and nvim resolves the symlink when
--- opening a file, so a buffer opened via tst/ reports the shared path and never
--- names an environment.
-local function envrc_var(name)
-    local found = vim.fs.find('.envrc', { upward = true, path = vim.fn.getcwd(), type = 'file' })[1]
-    if not found then
-        return nil
+vim.api.nvim_create_user_command('SnowUse', function(o)
+    if o.args == '' then
+        vim.notify('snow target: ' .. snow.status(), vim.log.levels.INFO)
+        return
     end
-    -- name is always UPPER_SNAKE here, so it carries no lua pattern magic
-    local pat = '^%s*export%s+' .. name .. '=([%w_]+)'
-    for line in io.lines(found) do
-        local v = line:match(pat)
-        if v then
-            return v
-        end
-    end
-    return nil
-end
-
--- SNOWFLAKE_ENV is the real name; plain ENV stays as a fallback because it is
--- shared with scripts outside this repo (~/data/snowflake/scripts/load_samples.sh
--- and load_mds_samples.sh both read $ENV), so the .envrc files cannot stop
--- exporting it. Preferring the prefixed name keeps `ENV` from being owned here.
-local ENV_VARS = { 'SNOWFLAKE_ENV', 'ENV' }
-
-local function envrc_env()
-    for _, name in ipairs(ENV_VARS) do
-        local v = envrc_var(name)
-        if v and v ~= '' then
-            return v
-        end
-    end
-    return nil
-end
-
-local function snow_env()
-    for _, name in ipairs(ENV_VARS) do
-        local v = vim.env[name]
-        if v and v ~= '' then
-            return v
-        end
-    end
-    if vim.g.snow_env and vim.g.snow_env ~= '' then
-        return vim.g.snow_env
-    end
-    return envrc_env()
-end
-
--- The connection is NOT the environment. ~/data/snowflake/admin/.envrc aims ENV
--- at DEV, so {{ENV}} resolves to the dev database, but authenticates with the
--- `admin` connection — the one that actually holds ACCOUNTADMIN. Deriving the
--- connection from ENV therefore ran those queries as `dev`, and Snowflake
--- refused with "Requested role 'ACCOUNTADMIN' is not assigned to the executing
--- user". connections.toml defines dev, tst and admin; only two of them are envs.
---
--- Precedence mirrors snow_env(): what nvim inherited (direnv), an explicit
--- override, the nearest .envrc, and only then the environment name as a guess.
--- Lowercased throughout: the connector's lookup into connections.toml is exact,
--- and dev/.envrc spells the name `DEV` while the file defines `[dev]`, so
--- passing it through verbatim would fail to find the connection at all. The old
--- env:lower() hid that by construction.
-local function snow_connection(env)
-    local name = vim.env.SNOWFLAKE_DEFAULT_CONNECTION_NAME
-    if not name or name == '' then
-        name = vim.g.snow_connection
-    end
-    if not name or name == '' then
-        name = envrc_var 'SNOWFLAKE_DEFAULT_CONNECTION_NAME'
-    end
-    return (name or env):lower()
-end
+    snow.use(o.args)
+end, {
+    nargs = '?',
+    complete = function()
+        return { 'dev', 'staging', 'admin' }
+    end,
+    desc = 'set the snowflake target: env and connection together',
+})
 
 vim.api.nvim_create_user_command('SnowConn', function(o)
     if o.args == '' then
-        vim.notify('snow connection: ' .. tostring(snow_connection(snow_env() or '')), vim.log.levels.INFO)
+        vim.notify('snow connection: ' .. snow.get().connection, vim.log.levels.INFO)
         return
     end
-    vim.g.snow_connection = o.args
-    vim.notify(('snow connection set to %s'):format(o.args), vim.log.levels.INFO)
+    snow.set_half('connection', o.args)
 end, {
     nargs = '?',
     complete = function()
         return { 'dev', 'tst', 'admin' }
     end,
-    desc = 'show or override the snowflake connection (independent of {{ENV}})',
+    desc = 'override only the snowflake connection (splits the target; prefer :SnowUse)',
 })
 
 vim.api.nvim_create_user_command('SnowEnv', function(o)
     if o.args == '' then
-        vim.notify('snow env: ' .. tostring(snow_env()), vim.log.levels.INFO)
+        vim.notify('snow env: ' .. snow.get().env, vim.log.levels.INFO)
         return
     end
-    vim.g.snow_env = o.args:upper()
-    -- A running FIFO session keeps whatever connection it was started with, so
-    -- switching env here only redirects one-shot runs unless it is restarted.
-    vim.notify(('snow env set to %s (restart the FIFO session to move it too)'):format(vim.g.snow_env), vim.log.levels.INFO)
+    snow.set_half('env', o.args)
 end, {
     nargs = '?',
     complete = function()
-        return { 'dev', 'tst', 'prd' }
+        return { 'dev', 'tst' }
     end,
-    desc = 'show or override the environment {{ENV}} expands to',
+    desc = 'override only what {{ENV}} expands to (splits the target; prefer :SnowUse)',
 })
 
+map('n', '<leader>re', snow.cycle, { desc = 'snow target: cycle dev / staging' })
+
+-- Queries under ~/data/snowflake/database_explorer are env-neutral: they write
+-- {{ENV}}_RV.CORE.X. snow-parquet substitutes it for `-f` runs, but the FIFO
+-- session receives raw buffer text, so it happens here too, from the target.
 local function expand_env(sql)
-    if not sql:find('{{ENV}}', 1, true) then
-        return sql
-    end
-    local env = snow_env()
-    if not env or env == '' then
-        vim.notify('SQL contains {{ENV}} but no environment is known — run :SnowEnv tst, or start nvim from an env dir', vim.log.levels.ERROR)
-        return nil
-    end
-    -- braces are not magic in lua patterns, so a plain gsub is fine here
-    return (sql:gsub('{{ENV}}', env:upper()))
+    return (sql:gsub('{{ENV}}', snow.get().env))
 end
 
 -- Writing to a FIFO blocks until a reader shows up, so this must never run on
--- nvim's main loop: vim.system pipes the SQL in via stdin asynchronously.
+-- nvim's main loop: vim.system pipes the SQL in via stdin asynchronously. The
+-- target's reader is started first when it has none.
 local function snow_session_send(sql, label)
-    local fifo = snow_fifo()
-    if vim.fn.getftype(fifo) ~= 'fifo' then
-        vim.notify('no snow session FIFO at ' .. fifo .. ' — start one with <leader>rQ', vim.log.levels.ERROR)
-        return
+    local bad = snow.mismatch(sql)
+    if bad then
+        vim.notify(bad, vim.log.levels.ERROR)
+        return false
+    end
+    local t = snow.get()
+    local fifo = snow.ensure_reader(t, true)
+    if not fifo then
+        return false
     end
     sql = expand_env(sql)
-    if not sql then
-        return
-    end
     if not sql:match '\n$' then
         sql = sql .. '\n'
     end
@@ -264,33 +186,12 @@ local function snow_session_send(sql, label)
             end)
         end
     end)
-    vim.notify('sent ' .. label .. ' → snow session', vim.log.levels.INFO)
+    vim.notify(('sent %s to snow-%s'):format(label, snow.key(t)), vim.log.levels.INFO)
+    return true
 end
 
--- Create the FIFO (if missing) and run the reader in a new multiplexer tab
--- (mux-open: herdr or tmux), unfocused.
 local function snow_session_start()
-    local fifo = snow_fifo()
-    if vim.fn.getftype(fifo) ~= 'fifo' then
-        vim.fn.system { 'mkfifo', fifo }
-        if vim.v.shell_error ~= 0 then
-            vim.notify('mkfifo ' .. fifo .. ' failed', vim.log.levels.ERROR)
-            return
-        end
-    end
-    -- tail -f keeps the write end open, so the reader doesn't exit on EOF
-    -- after each send.
-    local tmpl = vim.g.snow_session_cmd or 'tail -f %s | snow sql -i'
-    local cmd = tmpl:format(vim.fn.shellescape(fifo))
-    vim.system({ 'mux-open', '--label', 'snow', '--no-focus', '--', 'sh', '-c', cmd }, { text = true }, function(res)
-        vim.schedule(function()
-            if res.code ~= 0 then
-                vim.notify('failed to start snow session: ' .. (res.stderr or ''), vim.log.levels.ERROR)
-            else
-                vim.notify('snow session listening on ' .. fifo, vim.log.levels.INFO)
-            end
-        end)
-    end)
+    snow.ensure_reader()
 end
 
 -- Notify a failed job: the tail of stderr (snow-parquet raises full python
@@ -307,9 +208,9 @@ end
 -- with --open, visidata in a new multiplexer tab. nvim only builds the
 -- arguments and reports. Runs async with the editor's cwd, where the .envrc
 -- that picks the environment lives; on success on_done gets the result path.
-local function sqlrun(args, label, on_done)
+local function sqlrun(args, label, on_done, cwd)
     vim.notify('running ' .. label .. ' …', vim.log.levels.INFO)
-    vim.system(vim.list_extend({ 'sqlrun' }, args), { text = true, cwd = vim.fn.getcwd() }, function(res)
+    vim.system(vim.list_extend({ 'sqlrun' }, args), { text = true, cwd = cwd or vim.fn.getcwd() }, function(res)
         vim.schedule(function()
             if res.code ~= 0 then
                 notify_failure(label, res)
@@ -322,17 +223,23 @@ local function sqlrun(args, label, on_done)
     end)
 end
 
--- sqlrun's snowflake arguments: the env and connection this buffer resolved to
--- (see snow_env / snow_connection), when known; sqlrun's own direnv pass covers
--- the rest.
+-- sqlrun's snowflake arguments from the target; it runs in the target's folder,
+-- so its direnv pass loads that target's credentials (admin's key passphrase)
+-- whichever folder nvim was started in. --env/--connection win over that .envrc.
 local function snow_args(path, format)
-    local args = { '--engine', 'snow', '--format', format }
-    local env = snow_env()
-    if env then
-        vim.list_extend(args, { '--env', env, '--connection', snow_connection(env) })
+    local t = snow.get()
+    return { '--engine', 'snow', '--format', format, '--env', t.env, '--connection', t.connection, path }
+end
+
+-- A one-shot snow run of the buffer through sqlrun, refused when the buffer
+-- hard-codes another environment than the target.
+local function snow_run(buf, path, format, label, extra, on_done)
+    local bad = snow.mismatch(buf_sql(buf))
+    if bad then
+        vim.notify(bad, vim.log.levels.ERROR)
+        return
     end
-    table.insert(args, path)
-    return args
+    sqlrun(vim.list_extend(snow_args(path, format), extra or {}), label .. ' (' .. snow.key() .. ')', on_done, snow.dir())
 end
 
 local function open_in_buffer(label)
@@ -354,7 +261,7 @@ vim.api.nvim_create_autocmd('FileType', {
         -- snow-parquet underneath: arrow straight from the connector to
         -- parquet, so warehouse types (TIMESTAMP, NUMBER) reach visidata intact.
         vim.keymap.set('n', '<leader>rs', function()
-            sqlrun(vim.list_extend(snow_args(path, 'parquet'), { '--open' }), 'snow query')
+            snow_run(args.buf, path, 'parquet', 'snow query', { '--open' })
         end, vim.tbl_extend('force', bufopt, { desc = 'snow → parquet → visidata (sqlrun)' }))
 
         -- Feed the long-lived session instead of a one-shot run.
@@ -369,7 +276,9 @@ vim.api.nvim_create_autocmd('FileType', {
             local out = query_out_path(path, 'csv')
             local done = out .. '.done'
             vim.fn.delete(done)
-            snow_session_send(('-- out: %s\n-- format: csv\n%s'):format(out, sql), label .. ' → visidata')
+            if not snow_session_send(('-- out: %s\n-- format: csv\n%s'):format(out, sql), label .. ' → visidata') then
+                return
+            end
             -- Wait for the session to signal completion, then open the result.
             local wait = ('for i in $(seq 1 6000); do [ -f %s ] && break; sleep 0.1; done; grep -q "^ok$" %s && exec mux-open --label vd --cwd %s -- visidata %s'):format(
                 vim.fn.shellescape(done),
@@ -402,7 +311,7 @@ vim.api.nvim_create_autocmd('FileType', {
             snow_session_send(visual_sql(args.buf), 'selection')
         end, vim.tbl_extend('force', bufopt, { desc = 'snow session ← selection' }))
 
-        vim.keymap.set('n', '<leader>rQ', snow_session_start, vim.tbl_extend('force', bufopt, { desc = 'start snow session (mux tab + FIFO)' }))
+        vim.keymap.set('n', '<leader>rQ', snow_session_start, vim.tbl_extend('force', bufopt, { desc = 'start the snow session of the current target (tab snow-<target>)' }))
 
         vim.keymap.set('n', '<leader>rp', function()
             if explain_check_psql(buf_sql(args.buf)) then
@@ -418,7 +327,7 @@ vim.api.nvim_create_autocmd('FileType', {
 
         -- Same queries, but results land in a new vim buffer (CSV) instead of visidata.
         vim.keymap.set('n', '<leader>rS', function()
-            sqlrun(snow_args(path, 'csv'), 'snow query', open_in_buffer 'snow query')
+            snow_run(args.buf, path, 'csv', 'snow query', nil, open_in_buffer 'snow query')
         end, vim.tbl_extend('force', bufopt, { desc = 'snow → CSV → vim buffer' }))
 
         vim.keymap.set('n', '<leader>rP', function()
