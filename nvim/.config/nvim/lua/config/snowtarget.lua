@@ -241,9 +241,17 @@ end
 
 -- --- status line --------------------------------------------------------------
 
+-- dev and staging show just their env (DEV, TST), admin shows ADMIN, and a
+-- split pair env/connection.
 function M.status()
   local t = M.get()
-  return ('%s %s/%s'):format(M.name(t) or 'snow', t.env, t.connection)
+  local name = M.name(t)
+  if name == 'admin' then
+    return 'ADMIN'
+  elseif name then
+    return t.env
+  end
+  return t.env .. '/' .. t.connection
 end
 
 function M.status_color()

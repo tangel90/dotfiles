@@ -80,8 +80,10 @@ return {
                         },
                         color = { fg = '#e0def4', bg = '#282C34' },
                     },
-                    -- Snowflake target (config/snowtarget.lua): env/connection,
-                    -- red on staging, orange on admin.
+                },
+                lualine_x = {
+                    -- Snowflake target (config/snowtarget.lua): DEV or TST
+                    -- (ADMIN), red on staging, orange on admin.
                     {
                         function()
                             return require('config.snowtarget').status()
@@ -89,10 +91,9 @@ return {
                         color = function()
                             return require('config.snowtarget').status_color()
                         end,
-                        padding = { left = 2, right = 1 },
+                        padding = { left = 1, right = 1 },
                     },
                 },
-                lualine_x = {},
                 lualine_y = {
                     { 'diagnostics', colored = false, color = { fg = '#999cba', bg = '#282C34' } },
                 },
