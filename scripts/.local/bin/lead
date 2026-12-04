@@ -70,8 +70,9 @@ start a `claimed` (worker, role, engine, model, sha256 of the role file,
 branch, worktree) and a `status` event; ship a `pr-opened`, a `merged` (only
 when it merged here) and a `status` event. Each is appended through
 tickets.py's event subcommand after the step it describes succeeds, so a
-failed step leaves no half-written event. The log is append-only, so events
-are also written under --dry-run (whose proof runs against a scratch project).
+failed step leaves no half-written event. --dry-run prints these event
+commands with the other steps and writes nothing; the proof runs real
+start/ship against a scratch project with stub herdr/ha/gh.
 
 Never force-pushes, never pushes to the default branch. Restarting services
 and anything that needs judgment stay with the lead.
@@ -230,11 +231,10 @@ def frontmatter_model(path):
 
 
 def emit(event, tid, actor, tickets_dir, **payload):
-    """Append one event through tickets.py's event subcommand. Also runs
-    under --dry-run (mutate=False keeps run() from skipping it): AW-002's
-    proof is a dry-run against a scratch project, and the log is append-only.
-    A real step that fails (run(check=True)) exits before this is reached, so
-    no failed step leaves a half-written event."""
+    """Append one event through tickets.py's event subcommand. run() prints it
+    under --dry-run without writing anything (I1). It is called after the step
+    it describes succeeds: a failed step (check=True) exits before this is
+    reached, so no failed step leaves a half-written event."""
     script = tickets_py()
     if not script:
         say(f"+ event {event}: no tickets.py found; skipping")
@@ -242,7 +242,22 @@ def emit(event, tid, actor, tickets_dir, **payload):
     cmd = [sys.executable, str(script), "--dir", str(tickets_dir),
            "event", event, tid, actor]
     cmd += [f"{k}={v}" for k, v in payload.items()]
-    run(cmd, mutate=False)
+    run(cmd)
+
+
+def validate_claim(tid, actor, tickets_dir, claim):
+    """Check the claimed payload before the worker starts (N5). A refused
+    claim must not leave a running, unclaimed worker. --validate writes
+    nothing; run() prints it under --dry-run and, in a real run, exits on a
+    bad payload before ha is called."""
+    script = tickets_py()
+    if not script:
+        return
+    cmd = [sys.executable, str(script), "--dir", str(tickets_dir),
+           "event", "claimed", tid, actor]
+    cmd += [f"{k}={v}" for k, v in claim.items()]
+    cmd.append("--validate")
+    run(cmd)
 
 
 def herdr_agents():
@@ -561,8 +576,8 @@ def cmd_start(a):
         args = ["--model", model] + (["--thinking", thinking] if thinking else [])
         args += ["--append-system-prompt", str(f)]
         # In the abox sandbox, like the OpenCode workers.
-        run(["ha", "--host", "--kind", "pi", "--typed", "--tab", "workers", name,
-             "abox", "pi", *args], cwd=wt)
+        ha_cmd = ["ha", "--host", "--kind", "pi", "--typed", "--tab", "workers", name,
+                  "abox", "pi", *args]
     elif engine == "codex":
         claimed_role_file = codex_role(a.role)
         claimed_model = tomllib.loads(claimed_role_file.read_text()).get("model", "")
@@ -574,10 +589,10 @@ def cmd_start(a):
         # worktree's trust goes in as a flag, and hooks run unchecked, which
         # is safe in the box (they run in it too).
         trust = 'projects={"%s"={trust_level="trusted"}}' % wt
-        run(["ha", "--host", "--kind", "codex", "--typed", "--tab", "workers", name,
-             "abox", "codex", "-p", a.role, "--no-daemon",
-             "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust",
-             "--config", trust], cwd=wt)
+        ha_cmd = ["ha", "--host", "--kind", "codex", "--typed", "--tab", "workers", name,
+                  "abox", "codex", "-p", a.role, "--no-daemon",
+                  "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust",
+                  "--config", trust]
     elif engine == "opencode":
         team = root / ".opencode/agents"
         agent_dir = team.resolve() if team.is_symlink() else Path.home() / ".config/opencode/agents"
@@ -588,15 +603,25 @@ def cmd_start(a):
         claimed_model, claimed_role_file = frontmatter_model(agent_file), agent_file
         write_opencode_config(root, wt, a.role)
         # In the abox sandbox: OpenCode has no sandbox of its own.
-        run(["ha", "--host", "--kind", "opencode", "--typed", "--tab", "workers", name,
-             "abox", "opencode", "--standalone"], cwd=wt)
+        ha_cmd = ["ha", "--host", "--kind", "opencode", "--typed", "--tab", "workers", name,
+                  "abox", "opencode", "--standalone"]
     else:
         claude_agent = Path.home() / ".claude/agents" / f"{a.role}.md"
         claimed_model = a.model or frontmatter_model(claude_agent)
         claimed_role_file = claude_agent
         extra = [x for d in add_dirs for x in ("--add-dir", str(d))]
         extra += ["--model", a.model] if a.model else []
-        run(["ha", "--host", "--tab", "workers", name, "--agent", a.role, *extra], cwd=wt)
+        ha_cmd = ["ha", "--host", "--tab", "workers", name, "--agent", a.role, *extra]
+
+    # Resolve and validate the claim before ha starts the worker (N5): a
+    # refused payload (e.g. a role file with no model:) must not leave a
+    # running, unclaimed worker. The event itself is appended only after the
+    # worker started and took the pointer (append after success).
+    actor = my_name() or "lead"
+    claim = dict(worker=name, role=a.role, engine=engine, model=claimed_model,
+                 agent_hash=sha256(claimed_role_file), branch=branch, worktree=str(wt))
+    validate_claim(tid, actor, root / "tickets", claim)
+    run(ha_cmd, cwd=wt)
 
     pane = None
     if not DRY:
@@ -613,14 +638,11 @@ def cmd_start(a):
     else:
         send_pointer(name, msg)
 
-    # Record the claim after the worker started and took the pointer. The
-    # agent-definition hash is the sha256 of the role file handed to that
+    # The agent-definition hash is the sha256 of the role file handed to that
     # engine (pi: --append-system-prompt; opencode: .opencode/agents;
-    # codex: ~/.codex/ROLE.config.toml; claude: ~/.claude/agents), so the report can tell which role text ran.
-    actor = my_name() or "lead"
-    emit("claimed", tid, actor, root / "tickets",
-         worker=name, role=a.role, engine=engine, model=claimed_model,
-         agent_hash=sha256(claimed_role_file), branch=branch, worktree=str(wt))
+    # codex: ~/.codex/ROLE.config.toml; claude: ~/.claude/agents), so the
+    # report can tell which role text ran.
+    emit("claimed", tid, actor, root / "tickets", **claim)
 
     if a.role != "reviewer":
         old = header(ticket).get("Status", "") or "-"
@@ -704,6 +726,9 @@ def cmd_ship(a):
                    "--title", f"{title} ({tid})", "--body-file", a.body], cwd=root, capture=True) or "(dry run)"
         say(f"+ PR {url}")
         emit("pr-opened", tid, actor, root / "tickets", url=url)
+    # P1: write PR: as soon as the PR exists, before the merge and the pull,
+    # so a failure after the merge cannot lose it (and a rerun reuses the PR).
+    set_fields(ticket, {"PR": url})
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as tmp:
         tmp.write(f"Review ({tid}), from the ticket:\n\n{review}\n")
     run(["gh", "pr", "comment", url, "--body-file", tmp.name], cwd=root)
@@ -714,16 +739,18 @@ def cmd_ship(a):
         subject, _, body = Path(a.merge_msg).read_text().partition("\n")
         run(["gh", "pr", "merge", url, "--squash", "--delete-branch",
              "--subject", subject.strip(), "--body", body.strip()], cwd=root)
+        # N1: the squash commit is on origin/<default> now (pushed by gh).
+        # Read it live and emit merged BEFORE the local pull, so a failing or
+        # skipped pull cannot lose the fact; ls-remote also gives the real sha
+        # on a checkout that is not on the default branch.
+        head = quiet(["git", "ls-remote", "origin", f"refs/heads/{default}"], cwd=root)[1].split()[:1]
+        merged = head[0][:7] if head else "-"
+        emit("merged", tid, actor, root / "tickets", url=url, merge_commit=merged)
         current = quiet(["git", "branch", "--show-current"], cwd=root)[1]
         if current == default:
             run(["git", "pull", "--ff-only"], cwd=root)
-            merged = quiet(["git", "rev-parse", "--short", "HEAD"], cwd=root)[1]
         else:
             say(f"+ main checkout is on {current}, not {default}: skipping git pull")
-        # merge_commit is the local squash commit when we pulled it above; on
-        # a main checkout that isn't on the default branch we deliberately
-        # don't pull, so record the merge with a '-' rather than a stale sha.
-        emit("merged", tid, actor, root / "tickets", url=url, merge_commit=merged or "-")
 
     for x in herdr_agents():
         n = x.get("name") or ""
@@ -748,7 +775,7 @@ def cmd_ship(a):
             state.unlink()
 
     new_status = "done" if merging else "review"
-    set_fields(ticket, {"Status": new_status, "PR": url, "Owner": "lead"})
+    set_fields(ticket, {"Status": new_status, "Owner": "lead"})
     emit("status", tid, actor, root / "tickets", old=f.get("Status", "") or "-", new=new_status)
     add_comment(ticket, actor, f"shipped: PR {url}" + (f", squash-merged as {merged}" if merged else ", merged" if merging else ", waiting for Thomas to merge")
                 + "; workers closed, worktrees removed.")
