@@ -21,6 +21,8 @@ Each piece of work is one ticket file in the project's `tickets/` folder: a hub 
 | id for a new ticket | `tickets.py next-id` (first ticket of a project: `--prefix RDS`) |
 | format problems | `tickets.py check` (run after every write) |
 
+Two commands also **write**: `tickets.py event ...` appends one event line, and `tickets.py status ID NEW` changes a Status and records the transition in one path. Both are described in the Event log section below.
+
 ## File
 
 Path: `tickets/<P>-<NNN>-<slug>.md`, e.g. `tickets/RDS-007-serialid-in-sat-deal-pos.md`. The prefix is short and fixed per project (a hub's `.sprint` `prefix=`, or noted in a repo's `CLAUDE.md`). Ids are three digits in the file, written short elsewhere (`RDS-7`). Never renumber or reuse an id.
@@ -95,7 +97,7 @@ Write these three lines with the unslop skill: plain words, the concrete situati
 `tickets/events.jsonl` is an append-only log beside the ticket files, untracked like the tickets themselves (the whole `tickets/` folder is excluded from git). One JSON object per line, stdlib-parseable, no prose: the report reads it for exact review rounds, real times and the team behind each ticket. Never rewrite a line; append only. Every line carries:
 
 - `ts`: ISO 8601 UTC, e.g. `2026-12-04T10:23:45Z`.
-- `ticket`: the id as written in prompts, e.g. `AW-2` (short, not the padded `AW-002` of the filename).
+- `ticket`: the canonical short id, e.g. `AW-2`. Bracketed `[AW-2]`, lowercase `aw-2` and padded `AW-002` forms are refused by both the writer and `check`, so one ticket cannot get several keys.
 - `event`: one of the v1 events below.
 - `actor`: who wrote the line — a herdr agent name, or `lead`.
 
@@ -104,19 +106,25 @@ v1 events and their payload fields:
 | event | written by | payload |
 |---|---|---|
 | `claimed` | `lead start` | `worker`, `role`, `engine`, `model`, `agent_hash` (sha256 of the role file the worker was started with), `branch`, `worktree` |
-| `review-round` | the reviewer, alongside its report | `round`, `commit`, `important`, `nit`, `verdict` (`approved` or `changes-requested`) |
+| `review-round` | the reviewer, alongside its report | `round` (auto-numbered when omitted), `commit`, `important` (>= 0), `nit` (>= 0), `verdict` (`approved` or `changes-requested`) |
 | `pr-opened` | `lead ship` | `url` |
 | `merged` | `lead ship`, only when it merged here | `url`, `merge_commit` |
 | `status` | `lead start` / `lead ship` on a Status change | `old`, `new` |
 
-Append with the `tickets.py event` subcommand, which validates one line and refuses a malformed one (so no half-written event), e.g.:
+Append with `tickets.py event EVENT TICKET ACTOR k=v ...`, which validates one line and refuses a malformed one (so no half-written event), e.g. a review round:
 
-    python3 -I ~/.agents/skills/tickets/tickets.py --dir <tickets-folder> event status AW-2 lead old=review new=done
+    python3 -I ~/.agents/skills/tickets/tickets.py --dir <tickets-folder> event review-round AW-2 rev-x commit=abc1234 important=0 nit=1 verdict=approved
 
-`lead start`, `lead ship` and the reviewer call it themselves. Each event is appended after the step it describes succeeds. A `merged` event's `merge_commit` is the squash commit's short sha; when the main checkout is not on the default branch lead does not pull, so it is `-`. `tickets.py check` ignores events.jsonl as a ticket (it globs `*.md`) but validates every line of it. Status transitions made through `lead` are recorded; a hand edit of a ticket's `Status:` line is not, so prefer a `tickets.py event status` line when changing status outside `lead`.
+Omit `round=` and the script numbers it from earlier review-round events for this ticket; `round` must be >= 1 when given, and any key outside the event's payload is refused. `--validate` checks a line without writing it. `round`, `important` and `nit` are integers; the verdict is one of the two documented values.
+
+For a Status change outside `lead`, use the Brief's status helper, which edits the `Status:` line and records the transition in one path:
+
+    python3 -I ~/.agents/skills/tickets/tickets.py --dir <tickets-folder> status AW-2 review --actor core-worker
+
+`lead start`, `lead ship` and the reviewer call `event` themselves, and `lead` records its Status transitions. Each event is appended after the step it describes succeeds; `--dry-run` prints the event commands and writes nothing. A `merged` event's `merge_commit` is the squash commit's short sha read live from origin right after the merge (`-` only if that lookup fails), so a failing `git pull` cannot lose the fact. `tickets.py check` ignores events.jsonl as a ticket (it globs `*.md`) but validates every line of it. No-op status transitions (old == new) write nothing. A direct hand edit of a ticket's `Status:` line is not logged — use `tickets.py status`.
 
 ## Writers
 
-One writer per ticket at a time: the lead, or the worker named in `Owner:`. A worker that owns a ticket edits its Status, Brief ticks and Comments; everything else goes back to the lead. Every message or request about a ticket starts with its id in brackets (`[RDS-7] ...`), so usage and transcripts can be traced back to it.
+One writer per ticket at a time: the lead, or the worker named in `Owner:`. A worker that owns a ticket changes its Status with `tickets.py status ID NEW --actor <name>` (which logs the transition) and edits Brief ticks and Comments; everything else goes back to the lead. Every message or request about a ticket starts with its id in brackets (`[RDS-7] ...`), so usage and transcripts can be traced back to it.
 
 A worker reports through its ticket: the result goes into a dated Comment (findings, commits, paths of files it wrote), and the reply to the lead is one line, `[RDS-7] <worker>: done | blocked | question, see Comments`, sent by herdr agent name the way the brief says (`hmail send <lead> "..."`, in sprint hubs and repo-lead setups alike), never with SendMessage, which doesn't know herdr's names. The ticket outlives the worker's session; the reply only wakes the lead. A worker in a worktree writes to the ticket in the main checkout, by the absolute path the lead gave it.
