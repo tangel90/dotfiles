@@ -1,0 +1,164 @@
+#!/usr/bin/env zsh
+# mux-run: run this project's command in a reused "run" tab (herdr) or window
+# (tmux); pressed again from there, go back. Bound to prefix+r in both
+# (herdr's config.toml [[keys.command]], tmux through tmux-run-command).
+#
+#     mux-run                      resolve the command for the pane's directory
+#     mux-run FILE                 ... for FILE's directory, and hand it FILE
+#     mux-run --exec CMD [--dir D] run CMD as given (nvim's code runner)
+#
+# With a FILE (nvim's <leader>rr passes the current buffer), `{}` in the
+# command becomes the path, otherwise the path is appended:
+#
+#     echo 'uv run python'        > .herdr-run  ->  uv run python path/to/buf.py
+#     echo 'uv run pytest {} -x'  > .herdr-run  ->  uv run pytest path/to/buf.py -x
+#
+# The command is resolved fresh on every press, from the pane's directory (or
+# the file's), first match wins:
+#
+#   1. .herdr-run          one line, the command (mirrors .herdr-start)
+#   2. .tmux-run           the same, the older name
+#   3. RUN_COMMAND         from .envrc, read with `direnv exec`, which honours
+#                          `direnv allow` (plus RUN_DEFAULT_ARGS)
+#   4. justfile / Makefile `just`, or `make run` when there is a run: target
+#   5. with a FILE only:   the interpreter for its extension
+#
+# Resolving per press (not once per session) keeps it current after editing
+# .envrc, and right after cd'ing a pane into another project.
+
+readonly RUN=run
+
+die() {  # a message where the human sees it, then stop
+    if [[ $mux == herdr ]]; then
+        herdr notification show "prefix+r" --body "$1" --sound none >/dev/null 2>&1
+    elif [[ $mux == tmux ]]; then
+        tmux display-message "prefix+r: $1"
+    fi
+    print -u2 "mux-run: $1"
+    exit ${2:-0}
+}
+
+# herdr inside a pane (HERDR_PANE_ID) or from a key command (HERDR_ACTIVE_*);
+# tmux only outside herdr.
+if [[ -z ${TMUX:-} && ( -n ${HERDR_ACTIVE_PANE_ID:-} || -n ${HERDR_PANE_ID:-} ) ]]; then
+    mux=herdr
+    pane=${HERDR_ACTIVE_PANE_ID:-$HERDR_PANE_ID}
+elif [[ -n ${TMUX:-} ]]; then
+    mux=tmux
+    # The pane the binding fired from: tmux's bare display-message resolves
+    # against the most recently active pane instead.
+    target=()
+    [[ -n ${TMUX_PANE:-} ]] && target=(-t "$TMUX_PANE")
+else
+    print -u2 "mux-run: neither in herdr nor tmux"
+    exit 1
+fi
+
+exec_cmd= exec_dir=
+while [[ ${1:-} == --* ]]; do
+    case $1 in
+        --exec) exec_cmd=$2; shift 2 ;;
+        --dir)  exec_dir=$2; shift 2 ;;
+        *) die "unknown option $1" 2 ;;
+    esac
+done
+
+# --- where we are ------------------------------------------------------------
+
+state=${XDG_STATE_HOME:-$HOME/.local/state}/mux-run
+if [[ $mux == herdr ]]; then
+    pane_json=$(herdr pane get "$pane")
+    ws=$(jq -r .result.pane.workspace_id <<<$pane_json)
+    here_tab=$(jq -r .result.pane.tab_id <<<$pane_json)
+    here_dir=${HERDR_ACTIVE_PANE_CWD:-$(jq -r '.result.pane.cwd // .result.pane.foreground_cwd // empty' <<<$pane_json)}
+    tabs=$(herdr tab list --workspace "$ws")
+    run_tab=$(jq -r --arg l $RUN 'first(.result.tabs[] | select(.label == $l) | .tab_id) // empty' <<<$tabs)
+    in_run=$([[ -n $run_tab && $here_tab == $run_tab ]] && echo 1)
+else
+    here_dir=$(tmux display-message -p "${target[@]}" '#{pane_current_path}')
+    in_run=$([[ $(tmux display-message -p "${target[@]}" '#W') == $RUN ]] && echo 1)
+fi
+
+# From the run tab, prefix+r goes back; --exec is a request to run, never a toggle.
+if [[ -z $exec_cmd && -n $in_run ]]; then
+    if [[ $mux == herdr ]]; then
+        back=$(cat "$state/$ws" 2>/dev/null)
+        [[ -n $back ]] && herdr tab focus "$back" >/dev/null 2>&1 && exit 0
+        die "no tab to go back to"
+    fi
+    tmux last-window
+    exit 0
+fi
+
+# --- what to run -------------------------------------------------------------
+
+file=${1:-}
+if [[ -n $exec_cmd ]]; then
+    file= dir=${exec_dir:-$here_dir}
+elif [[ -n $file ]]; then
+    [[ -e $file ]] || die "no such file: $file" 1
+    file=${file:A}
+    dir=${file:h}
+else
+    dir=$here_dir
+fi
+[[ -d $dir ]] || die "no directory for this pane" 1
+
+first_line() { grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$1" | head -1 }
+cmd=$exec_cmd args=
+if [[ -n $cmd ]]; then
+    :
+elif [[ -r $dir/.herdr-run ]]; then
+    cmd=$(first_line "$dir/.herdr-run")
+elif [[ -r $dir/.tmux-run ]]; then
+    cmd=$(first_line "$dir/.tmux-run")
+elif [[ -f $dir/.envrc ]] && (( $+commands[direnv] )); then
+    cmd=$(direnv exec "$dir" printenv RUN_COMMAND 2>/dev/null)
+    args=$(direnv exec "$dir" printenv RUN_DEFAULT_ARGS 2>/dev/null)
+fi
+if [[ -z $cmd ]]; then
+    if [[ -f $dir/justfile || -f $dir/Justfile ]] && (( $+commands[just] )); then
+        cmd=just
+    elif [[ -f $dir/Makefile ]] && grep -qE '^run:' "$dir/Makefile"; then
+        cmd="make run"
+    fi
+fi
+if [[ -z $cmd && -n $file ]]; then
+    case ${file:e} in
+        py) cmd=python3 ;; sh) cmd=sh ;; lua) cmd=lua ;; js) cmd=node ;;
+    esac
+fi
+[[ -n $cmd ]] || die "no .herdr-run, .tmux-run, RUN_COMMAND, justfile or make run in ${dir:t}"
+
+if [[ -n $file ]]; then
+    if [[ $cmd == *'{}'* ]]; then cmd=${cmd//\{\}/${file:q}}; else cmd="$cmd ${file:q}"; fi
+fi
+line="$cmd${args:+ $args}"
+
+# --- run it ------------------------------------------------------------------
+
+if [[ $mux == herdr ]]; then
+    mkdir -p "$state"
+    # Remember where we came from, for the way back.
+    [[ $here_tab != $run_tab ]] && print -r -- "$here_tab" >"$state/$ws"
+    if [[ -z $run_tab ]]; then
+        created=$(herdr tab create --workspace "$ws" --cwd "$dir" --label $RUN --no-focus)
+        run_tab=$(jq -r .result.tab.tab_id <<<$created)
+        run_pane=$(jq -r .result.root_pane.pane_id <<<$created)
+    else
+        run_pane=$(herdr pane list --workspace "$ws" | jq -r --arg t "$run_tab" 'first(.result.panes[] | select(.tab_id == $t) | .pane_id) // empty')
+        # The tab outlives projects: make sure it sits where the command was resolved.
+        run_dir=$(herdr pane get "$run_pane" | jq -r '.result.pane.cwd // .result.pane.foreground_cwd // empty')
+        [[ $run_dir == $dir ]] || line="cd ${dir:q} && $line"
+    fi
+    herdr pane run "$run_pane" "$line" >/dev/null
+    herdr tab focus "$run_tab" >/dev/null
+else
+    if ! tmux select-window -Tt $RUN &>/dev/null; then
+        tmux new-window -n $RUN -c "$dir"
+    else
+        run_dir=$(tmux display-message -p -t $RUN '#{pane_current_path}')
+        [[ $run_dir == $dir ]] || tmux send-keys -t $RUN "cd ${dir:q}" C-m
+    fi
+    tmux send-keys -t $RUN "$line" C-m
+fi

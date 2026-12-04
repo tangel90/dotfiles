@@ -457,20 +457,20 @@ map('n', '<leader>rr', function()
         vim.notify('no file in this buffer', vim.log.levels.WARN)
         return
     end
-    if not vim.env.TMUX then
-        vim.notify('not inside tmux', vim.log.levels.ERROR)
+    if not vim.env.TMUX and not vim.env.HERDR_PANE_ID then
+        vim.notify('neither in herdr nor tmux', vim.log.levels.ERROR)
         return
     end
     vim.cmd 'silent write'
     local file = vim.api.nvim_buf_get_name(0)
-    vim.system({ 'tmux-run-command', file }, { text = true }, function(res)
+    vim.system({ 'mux-run', file }, { text = true }, function(res)
         if res.code ~= 0 then
             vim.schedule(function()
-                vim.notify('tmux-run-command failed: ' .. ((res.stderr ~= '' and res.stderr) or ('exit ' .. res.code)), vim.log.levels.ERROR)
+                vim.notify('mux-run failed: ' .. ((res.stderr ~= '' and res.stderr) or ('exit ' .. res.code)), vim.log.levels.ERROR)
             end)
         end
     end)
-end, { desc = 'run current buffer in tmux run window' })
+end, { desc = 'run current buffer in the run tab (herdr) or window (tmux)' })
 map('n', '<leader>e', function()
     if vim.bo.filetype == 'netrw' then
         vim.cmd 'bd'

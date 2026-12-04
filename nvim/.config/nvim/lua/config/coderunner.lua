@@ -83,8 +83,9 @@ function M.run(opts)
         vim.notify('code runner: this buffer has no file', vim.log.levels.WARN)
         return
     end
-    if not vim.env.TMUX then
-        vim.notify('code runner: not inside tmux', vim.log.levels.ERROR)
+    local in_herdr = vim.env.HERDR_PANE_ID ~= nil and not vim.env.TMUX
+    if not vim.env.TMUX and not in_herdr then
+        vim.notify('code runner: neither in herdr nor tmux', vim.log.levels.ERROR)
         return
     end
 
@@ -98,11 +99,13 @@ function M.run(opts)
 
     local dir = vim.fs.dirname(buf)
 
-    if not opts.split then
-        -- Hand it to tmux-run-command, which owns the run window: reuse, cd,
-        -- and the prefix+r toggle. --exec skips its own command resolution, so
-        -- a project .tmux-run or RUN_COMMAND does not hijack the interpreter.
-        vim.system({ 'tmux-run-command', '--exec', cmd, '--dir', dir }, { text = true }, function(res)
+    -- The side-pane mode below is tmux only; in herdr it uses the run tab too.
+    if not opts.split or in_herdr then
+        -- Hand it to mux-run, which owns the run tab/window: reuse, cd, and
+        -- the prefix+r toggle, in herdr and tmux alike. --exec skips its own
+        -- resolution, so a project .herdr-run or RUN_COMMAND does not hijack
+        -- the interpreter.
+        vim.system({ 'mux-run', '--exec', cmd, '--dir', dir }, { text = true }, function(res)
             if res.code ~= 0 then
                 vim.schedule(function()
                     vim.notify('code runner: ' .. ((res.stderr ~= '' and res.stderr) or ('exit ' .. res.code)), vim.log.levels.ERROR)

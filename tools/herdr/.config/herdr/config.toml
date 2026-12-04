@@ -155,6 +155,12 @@ command = "\"$HOME/.local/bin/hbreak\""
 description = "move pane to new tab"
 
 [[keys.command]]
+key = "prefix+r"
+type = "shell"
+command = "\"$HOME/.local/bin/mux-run\""
+description = "run the project's command in the run tab (.herdr-run, .tmux-run, RUN_COMMAND, just, make run); again to go back"
+
+[[keys.command]]
 key = "prefix+n"            # replaces next_tab (alt+right only)
 type = "shell"
 command = "\"$HOME/.local/bin/mux-open\" --label nvim --cwd \"${HERDR_ACTIVE_PANE_CWD:-$HOME}\" -- nvim"
