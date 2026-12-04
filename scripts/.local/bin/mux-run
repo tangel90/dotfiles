@@ -1,7 +1,7 @@
 #!/usr/bin/env zsh
 # mux-run: run this project's command in a reused "run" tab (herdr) or window
-# (tmux); pressed again from there, go back. Bound to prefix+r in both
-# (herdr's config.toml [[keys.command]], tmux through tmux-run-command).
+# (tmux); pressed again from there, go back. Bound to prefix+x in herdr
+# (config.toml [[keys.command]]) and prefix+r in tmux (tmux-run-command).
 #
 #     mux-run                      resolve the command for the pane's directory
 #     mux-run FILE                 ... for FILE's directory, and hand it FILE
@@ -30,7 +30,7 @@ readonly RUN=run
 
 die() {  # a message where the human sees it, then stop
     if [[ $mux == herdr ]]; then
-        herdr notification show "prefix+r" --body "$1" --sound none >/dev/null 2>&1
+        herdr notification show "prefix+x" --body "$1" --sound none >/dev/null 2>&1
     elif [[ $mux == tmux ]]; then
         tmux display-message "prefix+r: $1"
     fi
@@ -79,7 +79,7 @@ else
     in_run=$([[ $(tmux display-message -p "${target[@]}" '#W') == $RUN ]] && echo 1)
 fi
 
-# From the run tab, prefix+r goes back; --exec is a request to run, never a toggle.
+# From the run tab, the key again (herdr prefix+x, tmux prefix+r) goes back; --exec is a request to run, never a toggle.
 if [[ -z $exec_cmd && -n $in_run ]]; then
     if [[ $mux == herdr ]]; then
         back=$(cat "$state/$ws" 2>/dev/null)

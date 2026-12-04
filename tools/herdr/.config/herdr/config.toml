@@ -155,7 +155,7 @@ command = "\"$HOME/.local/bin/hbreak\""
 description = "move pane to new tab"
 
 [[keys.command]]
-key = "prefix+r"
+key = "prefix+x"
 type = "shell"
 command = "\"$HOME/.local/bin/mux-run\""
 description = "run the project's command in the run tab (.run-command, .tmux-run, RUN_COMMAND, just, make run); again to go back"
