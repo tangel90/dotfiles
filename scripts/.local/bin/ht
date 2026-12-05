@@ -24,6 +24,8 @@ The query filters; every word must match:
     ~x     intent contains x: the stem of the ticket's Intent file
            (docs/intent/notes-workflow.md -> notes-workflow); ~- no intent
     >14d   last action more than 14 days ago (<3d: less than 3 days)
+    ^key   sort by status (default), last, created, id or owner;
+           ^-key reverses it (prefixes work: ^l, ^-c)
     word   ID or title contains it (case-insensitive)
 
 Columns after the status: last action and created, as ages (3d), from the
@@ -37,7 +39,10 @@ c closed, l all; m toggles only mine, d toggles last action over 14 days;
 Opened from a repo with tickets, the board starts filtered to that repo (#.).
 . toggles the repo of the pane ht was opened from, w cycles through the repos
 with tickets, listed in the header while a repo filter is on; i cycles the
-intents the same way, ~ opens search with "~" typed), q or esc
+intents the same way, ~ opens search with "~" typed), s cycles the sort
+key (status, last action, created, id, owner; each starts in its natural
+order, newest first for dates) and S reverses it, both through the ^ token
+in the query, shown in the header while it isn't the default; q or esc
 quits. The header shows only the main filter keys; ? shows every key in the
 preview pane (? again, or ctrl-/ for the brief, switches back). / switches to search:
 type the query, esc goes back to key mode; # does the same with "#" typed,
@@ -83,20 +88,25 @@ TICKET = re.compile(r"^[A-Z][A-Z0-9]*-\d+-.*\.md$")
 COLOR = {"needs-triage": "35", "needs-info": "35", "ready-for-human": "33", "ready-for-agent": "33",
          "in-progress": "36", "review": "34", "done": "2", "wontfix": "2"}
 SELF = shlex.quote(str(Path(__file__).resolve()))
-HELP = "h human · t triage · r review · p progress · a active · l all · ? more keys"
+# Sort keys, cycled by s; S reverses the current one. Each sorts its natural
+# way first: status in workflow order, last action and created newest first,
+# id by repo and number, owner by name (unowned last).
+SORTS = ["status", "last", "created", "id", "owner"]
+HELP = "h human · t triage · r review · p progress · a active · l all · s sort · ? more keys"
 KEYS = """\
 filter    h human · t triage · r review · p progress · a active · l all
           c closed · m only mine · d last action over 14 days
 repo      . this pane's repo · w next repo · # repo search
 intent    i next intent (spec) · ~ intent search
-search    / type a query (!status @owner #repo ~intent >14d words) · esc back
+sort      s next sort key (status, last action, created, id, owner) · S reverse
+search    / type a query (!status @owner #repo ~intent >14d ^sort words) · esc back
 move      j/k · q or esc quit
 ticket    o or enter read in nvim · ctrl-s start · ctrl-x reject
           ctrl-d done (your own) · ctrl-g go to its agent
 show      ctrl-/ the ticket's brief · ? these keys"""
 STATUS_KEYS = {"h": "!human", "t": "!triage", "r": "!review", "p": "!progress", "a": "", "c": "!closed", "l": "!all"}
 OLD = ">14d"
-MODE_KEYS = "j,k,q,/,#,.,w,i,~,m,d,o,?," + ",".join(STATUS_KEYS)
+MODE_KEYS = "j,k,q,/,#,.,w,i,~,m,d,s,S,o,?," + ",".join(STATUS_KEYS)
 KEYS_LABEL = " keys "
 DATED = re.compile(r"^- (\d{4}-\d{2}-\d{2})\b")
 
@@ -238,6 +248,8 @@ def matcher(query):
             tests.append(lambda t, h=here: h is not None and t["root"].resolve() == h.resolve())
         elif sigil == "#":
             tests.append(lambda t, r=rest: r in t["repo"].lower())
+        elif sigil == "^":
+            continue  # the sort, read by sort_spec
         elif sigil == "~":
             # ~name: the intent contains name; ~- : tickets without an intent
             tests.append(lambda t, r=rest: not t["intent"] if r == "-" else r in t["intent"].lower())
@@ -253,11 +265,44 @@ def matcher(query):
     return lambda t: (t["status"] in statuses or (active and t["status"] not in ORDER)) and all(f(t) for f in tests)
 
 
+def sort_spec(query):
+    """The query's sort token ^key (^-key reversed) as (key, reversed); default status."""
+    for word in query.split():
+        if word.startswith("^"):
+            rev, name = word[1:2] == "-", word[1:].lstrip("-")
+            key = next((s for s in SORTS if s.startswith(name)), None) if name else None
+            if key:
+                return key, rev
+    return "status", False
+
+
+def sort_rows(rows, query):
+    key, rev = sort_spec(query)
+    rank = {s: i for i, s in enumerate(ORDER)}
+
+    def num(t):
+        m = re.search(r"(\d+)$", t["id"])
+        return int(m.group(1)) if m else 0
+
+    by_status = lambda t: (rank.get(t["status"], -1), t["repo"], num(t))  # noqa: E731
+    if key == "last":
+        rows.sort(key=lambda t: (t["last"], t["created"]), reverse=True)
+    elif key == "created":
+        rows.sort(key=lambda t: (t["created"], t["last"]), reverse=True)
+    elif key == "id":
+        rows.sort(key=lambda t: (t["repo"], num(t)))
+    elif key == "owner":
+        rows.sort(key=lambda t: (not t["owner"], t["owner"].lower(), *by_status(t)))
+    else:
+        rows.sort(key=by_status)
+    if rev:
+        rows.reverse()
+
+
 def cmd_list(query):
     keep = matcher(query)
     rows = [t for t in tickets() if keep(t)]
-    rank = {s: i for i, s in enumerate(ORDER)}
-    rows.sort(key=lambda t: (rank.get(t["status"], -1), t["repo"], t["id"]))
+    sort_rows(rows, query)
     if not rows:
         print(f"\t(no tickets match: {query or '!active'})")
     rw = max((len(t["repo"]) for t in rows), default=0)
@@ -381,6 +426,15 @@ def cmd_query(argv):
             words.append("~" + nxt)
     elif key == "~":
         words = [w for w in words if not w.startswith("~")] + ["~"]
+    elif key in ("s", "S"):
+        cur, rev = sort_spec(" ".join(words))
+        words = [w for w in words if not w.startswith("^")]
+        if key == "s":  # next key, in its natural direction; back to status drops the token
+            cur, rev = SORTS[(SORTS.index(cur) + 1) % len(SORTS)], False
+        else:
+            rev = not rev
+        if cur != "status" or rev:
+            words.append("^" + ("-" if rev else "") + cur)
     print(" ".join(words))
 
 
@@ -390,6 +444,9 @@ def cmd_header(query):
     words = query.split()
     cur = next((w[1:] for w in words if w.startswith("#") and w not in ("#", "#.")), None)
     lines = [HELP]
+    key, rev = sort_spec(query)
+    if key != "status" or rev:
+        lines.append(f"sort: {key}{' (reversed)' if rev else ''}")
     if "#." in words:
         lines.append("repo: this pane's repo")
     elif cur is not None:
@@ -408,7 +465,7 @@ def board():
     # search and rebound by esc, which quits from key mode.
     reload = f"reload({SELF} list {{q}})"
     header = f"transform-header({SELF} header {{q}})"
-    filters = [f"{k}:transform-query({SELF} query {k} {{q}})+{reload}+{header}" for k in [*STATUS_KEYS, "m", "d", ".", "w", "i"]]
+    filters = [f"{k}:transform-query({SELF} query {k} {{q}})+{reload}+{header}" for k in [*STATUS_KEYS, "m", "d", ".", "w", "i", "s", "S"]]
     esc = (f'[ "$FZF_PROMPT" = "search> " ] && echo "rebind({MODE_KEYS})+change-prompt(tickets> )" || echo abort')
     # The preview pane shows either the ticket's brief or, labelled " keys ",
     # the key list; ? and ctrl-/ switch between them or close the pane.
