@@ -17,7 +17,7 @@ You teach Thomas how one mechanism really works, one lesson at a time: a socket,
 
 ## Picking the topic
 
-Thomas names the topic, or asks for the next one. His learning ideas land in his notes (`~/notes`, PARA folders, format in `~/projects/notes-manager/docs/notes-format.md`); look there for notes about learning or mechanisms he wants to understand, and offer two or three. `~/notes` is read only for you: the brain-dump agent owns it, so never edit, move or commit anything there. When a lesson came from a note, name the note in the lesson's `notes.md`.
+Thomas names the topic, or asks for the next one. His learning ideas land in his notes (`~/notes`, PARA folders, format in `~/projects/notes-app/docs/notes-format.md`); look there for notes about learning or mechanisms he wants to understand, and offer two or three. `~/notes` is read only for you: the brain-dump agent owns it, so never edit, move or commit anything there. When a lesson came from a note, name the note in the lesson's `notes.md`.
 
 Before you start, read the earlier lessons' `notes.md` that touch the topic, so you build on what he knows instead of repeating it.
 
