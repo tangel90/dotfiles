@@ -194,6 +194,38 @@ esac
 [ "$agent" = pi ] || hide "$HOME/.pi"
 [ "$agent" = hermes ] || hide "$HOME/.hermes"
 
+# Provider hosts, for agents whose keys live in credproxy (homelab H-16):
+# such an agent holds only a placeholder and reaches its provider through
+# http://127.0.0.1:8790, so a direct call is a misconfiguration (a harness
+# update ignoring its base URL) or an agent going around the proxy. The
+# box's /etc/hosts sends the provider's name to this profile's own loopback
+# address, where the tripwire (homelab) logs which profile tried and fails
+# the TLS handshake. It only catches clients that look names up normally;
+# one that dials an IP or brings its own DNS gets through (to a 401, since
+# it holds no key). The host's lookup order asks systemd-resolved first,
+# which reads the host's hosts file, not the box's, so the box also gets its
+# own nsswitch.conf with the hosts file first. Agents still holding real
+# keys (hermes, opencode) get no entry until they move to the proxy.
+declare -A tripwire=([pi]=127.0.0.2)
+provider_hosts=(opencode.ai)
+if [ -n "${tripwire[$agent]:-}" ]; then
+    # Outside the box's view: XDG_RUNTIME_DIR is an empty tmpfs inside, and
+    # a file there can't be changed from a box for the next one.
+    nd="${XDG_RUNTIME_DIR:-/tmp}/abox-names"
+    mkdir -p -m 700 "$nd"
+    { cat /etc/hosts; printf '\n# abox: %s goes through credproxy\n' "$agent"
+      # Both families: with an IPv4 line only, an IPv6 lookup falls through to
+      # DNS and gets the real address. The IPv4-mapped form lands on the same
+      # loopback address.
+      for h in "${provider_hosts[@]}"; do
+          printf '%s %s\n::ffff:%s %s\n' "${tripwire[$agent]}" "$h" "${tripwire[$agent]}" "$h"
+      done
+    } > "$nd/$agent.hosts.$$" && mv -f "$nd/$agent.hosts.$$" "$nd/$agent.hosts"
+    sed -E 's/^hosts:.*/hosts: files myhostname dns/' /etc/nsswitch.conf > "$nd/$agent.nsswitch.$$" \
+        && mv -f "$nd/$agent.nsswitch.$$" "$nd/$agent.nsswitch"
+    args+=(--ro-bind "$nd/$agent.hosts" /etc/hosts --ro-bind "$nd/$agent.nsswitch" /etc/nsswitch.conf)
+fi
+
 # herdr inside the box: no socket at all, except abox-herdr-relay's, which
 # forwards only pane.report_agent and pane.report_agent_session for this
 # pane (OpenCode's and pi's status). It runs outside the box, listening in a
