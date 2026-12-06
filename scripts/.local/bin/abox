@@ -11,7 +11,7 @@
 #   The shared box, the same for every agent: the whole system read-only;
 #   writable only the project (in a git repo the worktree, the repo's git dir
 #   for commits, the main checkout's tickets/ for a worker's report),
-#   ~/.cache (hmail's mailboxes among them), a scratch folder
+#   ~/.cache (hmail's mailboxes and npm's cache among them), a scratch folder
 #   (~/.local/tmp/abox, the box's TMPDIR) and a private /tmp. Hidden (an
 #   empty file or folder in their place): the Claude login, SSH keys, the
 #   GitHub CLI login, dclaude's token, the password store, ~/.gnupg,
@@ -269,6 +269,11 @@ export HERDR_AGENT=${HERDR_AGENT:-$agent}
 export TMPDIR=$scratch
 export AGENT_BROWSER_PROFILE="$scratch/browser/$(basename "$top")"
 mkdir -p "$AGENT_BROWSER_PROFILE"
+# npm's cache (~/.npm) is read-only in the box, so `npm ci` failed with
+# EROFS; ~/.cache is writable. Separate from the host's ~/.npm, so a box
+# never writes the cache unboxed agents install from (npm also checks each
+# package against the lockfile's integrity hash).
+export npm_config_cache=${npm_config_cache:-$HOME/.cache/npm}
 if [ -n "$dry" ]; then
     printf '%q ' bwrap "${args[@]}" --chdir "$PWD" "$@"; echo
     exit 0
