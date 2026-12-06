@@ -211,8 +211,9 @@ esac
 # it holds no key). The host's lookup order asks systemd-resolved first,
 # which reads the host's hosts file, not the box's, so the box also gets its
 # own nsswitch.conf with the hosts file first. Agents still holding real
-# keys (hermes, opencode) get no entry until they move to the proxy.
-declare -A tripwire=([pi]=127.0.0.2)
+# keys (opencode) get no entry until they move to the proxy; hermes moved
+# on 2026-12-06 (homelab H-060).
+declare -A tripwire=([pi]=127.0.0.2 [hermes]=127.0.0.3)
 provider_hosts=(opencode.ai)
 if [ -n "${tripwire[$agent]:-}" ]; then
     # Outside the box's view: XDG_RUNTIME_DIR is an empty tmpfs inside, and
