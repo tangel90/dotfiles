@@ -14,11 +14,12 @@
 #   ~/.cache (hmail's mailboxes and npm's cache among them), a scratch folder
 #   (~/.local/tmp/abox, the box's TMPDIR) and a private /tmp. Hidden (an
 #   empty file or folder in their place): the Claude login, SSH keys, the
-#   GitHub CLI login, dclaude's token, the password store, ~/.gnupg,
-#   OpenCode's service password, herdr's sockets and ~/.config/herdr
-#   (homelab H-17: through them a worker ran `herdr pane run` in any pane,
-#   outside the box), the Docker sockets and the system bus; XDG_RUNTIME_DIR
-#   is an empty private folder. The network stays: the model APIs need it.
+#   GitHub CLI login, dclaude's token, the notes app's tokens, the
+#   password store, ~/.gnupg, OpenCode's service password, herdr's
+#   sockets and ~/.config/herdr (homelab H-17: through them a worker ran
+#   `herdr pane run` in any pane, outside the box), the Docker sockets and
+#   the system bus; XDG_RUNTIME_DIR is an empty private folder. The
+#   network stays: the model APIs need it.
 #
 #   A profile per agent, picked by the command's name: its own state folder
 #   writable (sessions, settings, its provider login), and what herdr needs
@@ -113,6 +114,11 @@ hide "$HOME/.config/dclaude"
 hide "$HOME/.password-store"
 hide "$HOME/.gnupg"
 hide "$HOME/.config/opencode/service.json"
+# The notes app's server token (app-token) writes notes as client `app`,
+# and api-tokens lists every client; the notes-app README asks every box to
+# hide it. The whole folder, since app-token may not exist yet when a box
+# starts (hide skips missing paths) and no boxed agent needs the rest.
+hide "$HOME/.config/notes-app"
 hide /run/docker.sock   # /var/run is a link to /run
 # herdr: its server and client sockets, its logs and session file, and the
 # link to gpg-agent's SSH socket all live here (homelab H-17).
