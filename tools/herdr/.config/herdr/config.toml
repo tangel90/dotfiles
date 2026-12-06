@@ -133,7 +133,7 @@ focus_pane_right = ["prefix+l", "alt+l"]
 next_agent = "prefix+alt+n"
 previous_agent = "prefix+alt+p"
 settings = "prefix+shift+s"                  # prefix+s runs hp
-split_vertical = "prefix+shift+v"            # prefix+v runs hsplit (split + hcouple)
+split_vertical = "prefix+v"
 cycle_pane_next = []                         # was prefix+tab, now last tab (plugins/last-tab); prefix+shift+tab still cycles
 reload_config = []                           # prefix+shift+r runs hrun, which lists "herdr reload"
 new_worktree = []                            # prefix+shift+g runs hwt (worktree overview); workers get worktrees from lead start, by hand: herdr worktree create
@@ -245,12 +245,6 @@ command = "\"$HOME/.local/bin/hp\""
 description = "project picker: workspaces, chats, folders"
 width = "86%"
 height = "96%"
-
-[[keys.command]]
-key = "prefix+v"            # replaces split_vertical, now prefix+shift+v
-type = "shell"
-command = "\"$HOME/.local/bin/hsplit\""
-description = "split right, coupled to the tab's agent (hcouple)"
 
 [[keys.command]]
 key = "prefix+tab"           # replaces cycle_pane_next

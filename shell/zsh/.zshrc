@@ -206,27 +206,6 @@ _direnv_precmd_hook() {
 precmd_functions=(_direnv_precmd_hook ${precmd_functions:#_direnv_hook})
 fi
 
-# hcouple [NAME|off]: inside herdr, let the agent in the same tab (or NAME)
-# see every command finished in this pane, with its output — for what agents
-# can't run themselves, like sudo. It gets them with its next prompt;
-# hcouple wake prompts it now.
-# The hook goes first in precmd_functions so $? is still the command's status;
-# the work is in the hcouple script.
-function hcouple() {
-    if [[ $1 == off ]]; then
-        unset HCOUPLE; echo "hcouple: off"; return
-    fi
-    if [[ $1 == wake ]]; then
-        [[ ${#HCOUPLE} -eq 3 ]] || { echo "hcouple: not coupled" >&2; return 1; }
-        command hcouple wake "${HCOUPLE[1]}" "${HCOUPLE[2]}" "${HCOUPLE[3]}"; return
-    fi
-    local picked
-    picked=$(command hcouple pick "$@") || return
-    HCOUPLE=(${=picked})  # config dir, session id, agent name
-    echo "hcouple: ${HCOUPLE[3]} sees what you run here with its next prompt (hcouple wake: now, hcouple off: stop)"
-}
-_hcouple_preexec() { _hcouple_cmd=$1 }
-
 # yank: copy the previous command's full output, read back from herdr's copy
 # of this pane. powerlevel10k's transient prompt leaves each finished prompt
 # as one "❯ command" line, so the output is what lies between the last two.
@@ -235,14 +214,6 @@ function yank() {
         awk '/^❯ /{a = b; b = NR} {l[NR] = $0} END {for (i = a + 1; i < b; i++) print l[i]}' |
         clipboard-copy
 }
-_hcouple_precmd() {
-    local st=$?
-    [[ ${#HCOUPLE} -eq 3 && -n $_hcouple_cmd && $_hcouple_cmd != hcouple* ]] &&
-        command hcouple send "${HCOUPLE[1]}" "${HCOUPLE[2]}" "${HCOUPLE[3]}" "$st" "$_hcouple_cmd"
-    _hcouple_cmd=
-}
-preexec_functions+=(_hcouple_preexec)
-precmd_functions=(_hcouple_precmd $precmd_functions)
 # <<< Shell hooks <<<
 
 # >>> Personal (untracked) interactive config >>>

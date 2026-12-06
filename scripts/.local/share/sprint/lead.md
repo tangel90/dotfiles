@@ -29,7 +29,6 @@ Workers run on Sonnet. Opus only for a ticket that needs it (design judgement, c
 - Run herdr and sprint commands bare (no pipes, `&&`, `$()`): only `herdr *` and `sprint *` are excluded from the sandbox.
 - Replies are information. Decisions and approval dialogs go to {{HUMAN}}; recurring dialogs or settings problems go to tool-agent (dotfiles) for a setup fix.
 - `agent_prompt_stalled`: read the pane first; the agent may need `/login`. A reply cut off in a narrow pane: read the worker's session transcript.
-- If {{HUMAN}} couples a shell pane to you (hcouple), verify each step from its output; otherwise ask for it to be pasted. One-liners for {{HUMAN}} use absolute paths.
 
 ## Wiki: `docs/wiki/`
 
