@@ -6,8 +6,14 @@
 #                                         -c CONNECTION` (default dev)
 #     snow-mcp-headers --cmd 'COMMAND'    JWT from COMMAND: its last line of
 #                                         output, run with sh -c
+#     snow-mcp-headers --pass ENTRY --user USER [--connection C]
+#                                         JWT for USER, signed with the private
+#                                         key in pass ENTRY; the account comes
+#                                         from connection C (default dev). The
+#                                         key goes to a 0600 file in
+#                                         $XDG_RUNTIME_DIR, removed on exit.
 #
-#     "headersHelper": "/home/<you>/.local/bin/snow-mcp-headers --cmd '...'"
+#     "headersHelper": "/home/<you>/.local/bin/snow-mcp-headers --pass ENTRY --user USER"
 #
 # Claude Code runs it at every connection and sends the JSON it prints as
 # headers, so each connection gets a fresh key-pair JWT (valid one hour) and
@@ -19,13 +25,30 @@
 # encrypted key (admin's) breaks an unencrypted one.
 
 set -eu
-if [ "${1:-}" = --cmd ]; then
+snow=$(command -v snow || echo "$HOME/.local/bin/snow")
+if [ "${1:-}" = --pass ]; then
+    entry= user= conn=dev
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --pass) entry=${2:?}; shift 2 ;;
+            --user) user=${2:?}; shift 2 ;;
+            --connection) conn=${2:?}; shift 2 ;;
+            *) echo "snow-mcp-headers: unknown option $1" >&2; exit 2 ;;
+        esac
+    done
+    [ -n "$user" ] || { echo "snow-mcp-headers: --pass needs --user" >&2; exit 2; }
+    key=$(umask 077; mktemp "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/snow-mcp-key.XXXXXX")
+    trap 'rm -f "$key"' EXIT INT TERM
+    pass show "$entry" >"$key"
+    jwt=$(env -u PRIVATE_KEY_PASSPHRASE "$snow" connection generate-jwt -c "$conn" --user "$user" --private-key-file "$key" 2>/dev/null | tail -n 1)
+    rm -f "$key"
+    what="user $user (key in pass $entry)"
+elif [ "${1:-}" = --cmd ]; then
     [ -n "${2:-}" ] || { echo "snow-mcp-headers: --cmd needs a command" >&2; exit 2; }
     jwt=$(sh -c "$2" | tail -n 1)
     what="the command"
 else
     conn=${1:-dev}
-    snow=$(command -v snow || echo "$HOME/.local/bin/snow")
     jwt=$(env -u PRIVATE_KEY_PASSPHRASE "$snow" connection generate-jwt -c "$conn" 2>/dev/null | tail -n 1)
     what="connection $conn"
 fi
