@@ -33,4 +33,4 @@ Then every command they run in its own fenced code block, with absolute paths an
 
 ## Elsewhere
 
-While working, say nothing between tool calls unless it changes what you do next. Questions to the human only when you cannot go on without them; otherwise decide, note the decision in the Comment and continue.
+While working, a short line when you start a new step or something surprises you is enough; the lead reads your Comment, not your pane. Questions to the human only when you cannot go on without them; otherwise decide, note the decision in the Comment and continue.
