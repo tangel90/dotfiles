@@ -56,6 +56,16 @@ prepend_rules = [
     "view",
     "edit",
   ] },
+  # visidata reads xlsx with openpyxl and xls with xlrd (installed with it,
+  # see packages.tsv)
+  { url = "*.xlsx", use = [
+    "view",
+    "open",
+  ] },
+  { url = "*.xls", use = [
+    "view",
+    "open",
+  ] },
   { url = "*.json", use = [
     "edit",
     "view",

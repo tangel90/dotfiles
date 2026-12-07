@@ -35,8 +35,8 @@ pass	extra	pass	pass	desktop only: never on a server
 glow	extra	glow	-	https://github.com/charmbracelet/glow#installation
 tldr	extra	tldr	tldr
 trans	core	translate-shell	translate-shell	used through the alias in .zshrc (bing engine)
-vd	extra	visidata	visidata
 uv	extra	uv	-	curl -LsSf https://astral.sh/uv/install.sh | sh
+vd	extra	-	-	uv tool install visidata --with openpyxl --with xlrd (as a uv tool, so xlsx and xls open; the distro package lacks them)
 whisper-cli	extra	whisper-cpp	-	dictate: speech to text; also install ggml-cuda (Arch) for the GPU, and the model (see dictate)
 ydotool	extra	ydotool	ydotool	dictate: presses paste; needs ydotoold running with /dev/uinput access
 ffmpeg	extra	ffmpeg	ffmpeg	dictate: records the microphone and stops on silence
