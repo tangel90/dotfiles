@@ -1,0 +1,23 @@
+#!/bin/sh
+# snow-mcp-headers [CONNECTION]: request headers for a Snowflake managed MCP
+# server, for Claude Code's `headersHelper` in an HTTP MCP server entry:
+#
+#     "headersHelper": "snow-mcp-headers dev"
+#
+# Claude Code runs it at every connection and sends the JSON it prints as
+# headers, so each connection gets a fresh key-pair JWT (valid one hour)
+# and no token is ever written to a config file. CONNECTION is the
+# connections.toml entry whose key signs the JWT (default dev).
+#
+# PRIVATE_KEY_PASSPHRASE is unset for snow: an inherited passphrase of an
+# encrypted key (admin's) breaks the unencrypted dev key.
+
+set -eu
+conn=${1:-dev}
+snow=$(command -v snow || echo "$HOME/.local/bin/snow")
+jwt=$(env -u PRIVATE_KEY_PASSPHRASE "$snow" connection generate-jwt -c "$conn" 2>/dev/null | tail -n 1)
+case $jwt in
+    *.*.*) ;;
+    *) echo "snow-mcp-headers: no JWT from connection $conn" >&2; exit 1 ;;
+esac
+printf '{"Authorization": "Bearer %s", "X-Snowflake-Authorization-Token-Type": "KEYPAIR_JWT"}\n' "$jwt"
