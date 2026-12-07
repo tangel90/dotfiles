@@ -33,12 +33,6 @@
       "Read(**/secrets)",
       "Read(**/secrets/**)",
       "Read(//home/thomas/projects/DRP/auth_bkp/**)",
-      "Bash(trio)",
-      "Bash(trio *)",
-      "Bash(*/bin/trio *)",
-      "Bash(jira)",
-      "Bash(jira *)",
-      "Bash(trio-mcp-server*)",
       "Read(~/.config/trio/**)"
     ],
     "ask": [
@@ -162,7 +156,10 @@
     },
     "excludedCommands": [
       "herdr *",
-      "sprint *"
+      "sprint *",
+      "trio",
+      "trio *",
+      "glab *"
     ]
   },
   "effortLevel": "medium",
