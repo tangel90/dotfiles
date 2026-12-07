@@ -85,7 +85,7 @@ Shell scripts — no build step, except `hp` (Python, stdlib only) and `snow-par
 
 `settings.json` has one herdr `SessionStart` entry per machine (`/home/corni`, `/home/thomas`), each guarded with `[ ! -f '<script>' ] || bash '<script>' session` so the other machine's entry is a no-op instead of an error. herdr matches its entry by exact command, so `herdr integration install` on a new machine adds one unguarded entry: add the guard to it. The hook script itself is generated per machine and gitignored.
 
-Its `permissions.deny` keeps credentials from every agent: `pass`, the DRP hub's `drp-run` (which lives in that hub, not here), and reading `~/.password-store` and the DRP services' credential files (`**/auth/auth.py`, `**/auth.zip`, `**/secrets`); the sandbox enforces the read denies on Bash too.
+Its `permissions.deny` keeps credentials from every agent: `pass`, the DRP hub's `drp-run` (which lives in that hub, not here), and reading `~/.password-store` and the DRP services' credential files (`**/auth/auth.py`, `**/auth.zip`, `**/secrets`); the sandbox enforces the read denies on Bash too. The `trio`, `jira` and `trio-mcp-server` denies are in the sprint role sets (`roles/lead.json`, `worker.json`), so hub agents reach Jira only through their hub's read-only `trio-run` while repo sessions follow their project settings; `Read(~/.config/trio/**)` stays user-level.
 
 Its `permissions.ask` makes host agents ask before `herdr pane read` / `herdr agent read`: through herdr they could otherwise read any pane's screen and scrollback, secrets shown there included.
 

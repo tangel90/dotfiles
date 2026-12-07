@@ -20,7 +20,13 @@
       "Bash(herdr agent start *)",
       "Bash(* close *)",
       "Bash(herdr server *)",
-      "Bash(herdr worktree *)"
+      "Bash(herdr worktree *)",
+      "Bash(trio)",
+      "Bash(trio *)",
+      "Bash(*/bin/trio *)",
+      "Bash(jira)",
+      "Bash(jira *)",
+      "Bash(trio-mcp-server*)"
     ]
   },
   "sandbox": {

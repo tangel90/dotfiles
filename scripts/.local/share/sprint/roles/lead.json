@@ -71,7 +71,13 @@
       "Edit(/{{HUB_PATH}}/.envrc)",
       "Edit(/{{HUB_PATH}}/.sprint)",
       "Edit(/{{HUB_PATH}}/agents.tsv)",
-      "Edit(/{{HUB_PATH}}/sessions.tsv)"
+      "Edit(/{{HUB_PATH}}/sessions.tsv)",
+      "Bash(trio)",
+      "Bash(trio *)",
+      "Bash(*/bin/trio *)",
+      "Bash(jira)",
+      "Bash(jira *)",
+      "Bash(trio-mcp-server*)"
     ]
   }
 }
