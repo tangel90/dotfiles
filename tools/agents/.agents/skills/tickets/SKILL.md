@@ -83,7 +83,7 @@ Write these three lines with the unslop skill: plain words, the concrete situati
 
 ## Lifecycle
 
-- **Create**: `next-id`, write the file, `check`. New requests start at `needs-triage` (the triage skill moves them on); tickets from an approved breakdown (to-tickets skill) start at `ready-for-agent` or `ready-for-human`.
+- **Create**: `next-id`, write the file, `check`. New requests start at `needs-triage` (the triage skill moves them on); a lead's own follow-up within a goal the human already agreed to, for a choice that's cheap to undo, may start at `ready-for-agent`; tickets from an approved breakdown (to-tickets skill) start at `ready-for-agent` or `ready-for-human`.
 - **Claim**: set `Owner:` to the worker and `Status: in-progress`, and save, before any work starts.
 - **Comment**: append to `## Comments` as `- YYYY-MM-DD <who>: <text>`, newest last. Earlier comments stay as written; a correction is a new comment.
 - **Progress**: tick acceptance criteria in the Brief as they are met and verified; `Status: review` when it's handed to review, with Branch and PR filled in.
