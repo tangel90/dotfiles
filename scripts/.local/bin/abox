@@ -10,7 +10,8 @@
 #
 #   The shared box, the same for every agent: the whole system read-only;
 #   writable only the project (in a git repo the worktree, the repo's git dir
-#   for commits, the main checkout's tickets/ for a worker's report),
+#   for commits, the main checkout's tickets/ for a worker's report, and
+#   folders the host granted it in ~/.config/abox/rw: `lead start --also`),
 #   ~/.cache (hmail's mailboxes and npm's cache among them), a scratch folder
 #   (~/.local/tmp/abox, the box's TMPDIR) and a private /tmp. Hidden (an
 #   empty file or folder in their place): the Claude login, SSH keys, the
@@ -78,6 +79,31 @@ else
         "$top"/*) echo "abox: run it in a project folder, not in $top (that would make all of your home writable)" >&2; exit 1 ;;
     esac
     rw "$top"
+fi
+# Extra writable folders for this project, granted from the host: lines
+# "<project> <folder>" in ~/.config/abox/rw, which `lead start --also`
+# writes for a ticket that also changes another repo (a worktree of the
+# prototypes repo, say) and `lead ship` removes. The file sits in ~/.config,
+# read-only in every box, so a box can't widen its own or another's. A
+# folder that is a git worktree brings its repo's git dir, for commits.
+# Only folders in the home folder below a visible name: never the home
+# itself or its dot folders (keys, logins, every agent's state).
+rw_conf=${XDG_CONFIG_HOME:-$HOME/.config}/abox/rw
+if [ -f "$rw_conf" ]; then
+    home=$(cd "$HOME" && pwd -P)
+    while read -r proj extra _; do
+        [ "$proj" = "$top" ] && [ -n "$extra" ] || continue
+        real=$(cd "$extra" 2>/dev/null && pwd -P) || { echo "abox: $rw_conf: $extra is no folder, skipped" >&2; continue; }
+        case "$real" in
+            "$home"/.*|"$home"/*/.git|"$home"/*/.git/*) echo "abox: $rw_conf: $real is not allowed (dot folder or git dir), skipped" >&2; continue ;;
+            "$home"/?*) ;;
+            *) echo "abox: $rw_conf: $real is outside $home or the home itself, skipped" >&2; continue ;;
+        esac
+        rw "$real"
+        if git -C "$real" rev-parse --show-toplevel >/dev/null 2>&1; then
+            rw "$(cd "$real" && cd "$(git rev-parse --git-common-dir)" && pwd -P)"
+        fi
+    done < "$rw_conf"
 fi
 rw "$HOME/.cache"
 # The scratch folder, the box's TMPDIR (the login's ~/.local/tmp is
