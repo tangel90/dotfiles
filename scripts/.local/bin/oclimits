@@ -18,7 +18,8 @@
 # Run every few minutes
 # by oclimits.timer (tools/opencode). Writes only the go windows and the
 # time of the query, plus the pay-as-you-go budget (spent, limit, reset),
-# never keys or workspace ids.
+# never keys or workspace ids. Each change of a window's percent is also
+# appended to ~/.local/state/oclimits/history.jsonl (see the end).
 
 set -euo pipefail
 
@@ -42,3 +43,14 @@ jq -c --argjson now "$(date +%s)" --argjson budget "$budget" '
     .data.go // empty
     | {at: $now} + (with_entries(.value |= {percent, limited, resets_at: ((.resetsAt // 0) / 1000 | floor)})) + {budget: $budget}
 ' <<<"$out" > "$dir/limits.json.tmp" && [ -s "$dir/limits.json.tmp" ] && mv -f "$dir/limits.json.tmp" "$dir/limits.json"
+
+# History, for measuring how much of each Go window a team or model burns
+# (agent-analytics lines it up with the tokens used in between): one line in
+# ~/.local/state/oclimits/history.jsonl whenever a window's percent or reset
+# time changes, so the file grows with use, not with the timer.
+hist="${XDG_STATE_HOME:-$HOME/.local/state}/oclimits/history.jsonl"
+mkdir -p "$(dirname "$hist")"
+key='[.rolling, .weekly, .monthly | .percent, .resets_at]'
+new=$(jq -c "$key" "$dir/limits.json" 2>/dev/null) || exit 0
+old=$( [ -s "$hist" ] && tail -n 1 "$hist" | jq -c "$key" 2>/dev/null || true)
+[ "$new" = "$old" ] || jq -c . "$dir/limits.json" >> "$hist"
