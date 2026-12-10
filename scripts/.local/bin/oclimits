@@ -39,9 +39,55 @@ if [ -d "$c" ]; then
                | if . then {spent, limit, resets_at: ((.resetsAt // 0) / 1000 | floor)} else null end' 2>/dev/null) || budget='null'
     [ -n "$budget" ] || budget='null'
 fi
-jq -c --argjson now "$(date +%s)" --argjson budget "$budget" '
+
+# The prepaid balance. OpenCode reports no balance anywhere (checked
+# 2026-12-10: the server's usage.limits and the Console's /api/orgs, /api/user
+# and /api/policies/current-budgets carry only the cap and what was spent
+# against it), so it is kept here: with one paid workspace and one Zen key,
+# every dollar the cap counts as spent comes off the balance. State in
+# ~/.local/state/oclimits/balance.json: the balance `amount` when the cap
+# stood at `spent_ref`, the cap's period (`resets_at`) and the last `spent`
+# seen. When the period rolls over, the cap restarts at 0, so what was spent
+# up to then is taken off `amount` first. Top-ups only reach the balance:
+#   oclimits --topup 10        after adding $10 in the Console
+#   oclimits --set-balance 7.5 to correct it from the Console's number
+state="${XDG_STATE_HOME:-$HOME/.local/state}/oclimits/balance.json"
+mkdir -p "$(dirname "$state")"
+mode= arg=
+case "${1:-}" in
+    --topup|--set-balance)
+        mode=$1 arg=${2:-}
+        [[ $arg =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "usage: oclimits $mode DOLLARS" >&2; exit 2; }
+        [ "$budget" != null ] || { echo "oclimits: no budget from OpenCode right now; try again" >&2; exit 1; } ;;
+esac
+balance=null
+if [ "$budget" != null ]; then
+    old=$(cat "$state" 2>/dev/null || echo null)
+    new=$(jq -n -c --argjson b "$budget" --argjson s "$old" --arg mode "$mode" --arg arg "$arg" '
+        ($s // null) as $s
+        | (if $s == null then null
+           elif $s.resets_at != $b.resets_at   # the period rolled over: the cap restarted at 0
+             then {amount: ($s.amount - ($s.last_spent - $s.spent_ref)), spent_ref: 0}
+           else {amount: $s.amount, spent_ref: $s.spent_ref} end) as $c
+        | (if $c == null then null else $c.amount - ($b.spent - $c.spent_ref) end) as $now
+        | if $mode == "--topup" then {amount: (($now // 0) + ($arg | tonumber)), spent_ref: $b.spent}
+          elif $mode == "--set-balance" then {amount: ($arg | tonumber), spent_ref: $b.spent}
+          elif $c == null then null
+          else $c end
+        | if . == null then null else . + {resets_at: $b.resets_at, last_spent: $b.spent} end')
+    if [ "$new" != null ]; then
+        printf '%s\n' "$new" > "$state.tmp" && mv -f "$state.tmp" "$state"
+        balance=$(jq -c --argjson b "$budget" '{left: (.amount - ($b.spent - .spent_ref) | . * 100 | round / 100)}' <<<"$new")
+    fi
+fi
+if [ -n "$mode" ]; then
+    jq -r '"balance now: $\(.left)"' <<<"$balance"
+fi
+
+jq -c --argjson now "$(date +%s)" --argjson budget "$budget" --argjson balance "$balance" '
     .data.go // empty
-    | {at: $now} + (with_entries(.value |= {percent, limited, resets_at: ((.resetsAt // 0) / 1000 | floor)})) + {budget: $budget}
+    | {at: $now} + (with_entries(.value |= {percent, limited, resets_at: ((.resetsAt // 0) / 1000 | floor)}))
+      + {budget: $budget, balance: $balance}
 ' <<<"$out" > "$dir/limits.json.tmp" && [ -s "$dir/limits.json.tmp" ] && mv -f "$dir/limits.json.tmp" "$dir/limits.json"
 
 # History, for measuring how much of each Go window a team or model burns
