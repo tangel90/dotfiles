@@ -56,6 +56,8 @@ cd .claude/worktrees/<topic> && ha --host --tab workers impl-<topic> --agent imp
 
 `ha` names the herdr agent (`impl-<topic>`), groups workers in the `workers` tab and gives worktree agents read access to the main checkout, where the tickets are. A reviewer gets its own detached worktree of the branch, where it can write repro scripts without touching the implementer's: `git worktree add --detach .claude/worktrees/<topic>-review agent/<topic>`, then `cd .claude/worktrees/<topic>-review && ha --host --tab workers rev-<topic> --agent reviewer`. For later rounds, prompt the same reviewer again; it moves to the newest commit itself. A debugger gets a worktree and branch like an implementer: `git worktree add .claude/worktrees/fix-<topic> -b agent/fix-<topic>`, then `ha --host --tab workers dbg-<topic> --agent debugger` there. A designer too, for the handoff file: `git worktree add .claude/worktrees/design-<topic> -b agent/design-<topic>`, then `ha --host --tab workers ux-<topic> --agent ux-designer --add-dir <prototypes repo>` there (`lead start` adds it for you). A designer goes idle after every round with the human, for days; it tells you in one line when the handoff is committed.
 
+A ticket that changes only documentation (docs, READMEs, comments, role or skill text; no code, config or tests) gets its implementer on Sonnet: `lead start <ID> <topic> implementer --model sonnet` (the human's rule, 2026-12-13). Every other ticket keeps the default.
+
 Start a fresh worker for every ticket. Reuse one only for review rounds on its own branch, and not when its context (`herdr agent get NAME`, `tokens.ctx`) is at 35% or more.
 
 Wait until `herdr agent list` shows the new agent before prompting it; the first start can take a few seconds.
