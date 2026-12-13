@@ -15,6 +15,8 @@ out: they run sprint/hooks/lead-context.py, with its own handoff at 50%.
 
 Context size: the newest main-thread assistant message's usage in the
 transcript (input + cache read + cache creation), read from the file's tail.
+A compact_boundary newer than any such message means no size yet: the usage
+before a /compact is no longer the context.
 
 How often: once when the context first passes the threshold, then again each
 time it passes another STEP tokens (150k, 200k, 250k ...). The last level
@@ -61,7 +63,11 @@ def last_usage(path):
                     entry = json.loads(line)
                 except ValueError:
                     continue
-                if not isinstance(entry, dict) or entry.get("type") != "assistant" or entry.get("isSidechain"):
+                if not isinstance(entry, dict):
+                    continue
+                if entry.get("subtype") == "compact_boundary":
+                    return None  # usage before a compaction no longer counts
+                if entry.get("type") != "assistant" or entry.get("isSidechain"):
                     continue
                 message = entry.get("message")
                 usage = message.get("usage") if isinstance(message, dict) else None
