@@ -235,6 +235,9 @@ esac
 [ "$agent" = opencode ] || { hide "$HOME/.local/share/opencode"; hide "$HOME/.local/state/opencode"; }
 [ "$agent" = pi ] || hide "$HOME/.pi"
 [ "$agent" = codex ] || hide "$HOME/.codex"
+# The Codex lead's own home (hcx), outside every box: boxed Codex workers
+# write ~/.codex, and a hook or config there would run in the unboxed lead.
+hide "$HOME/.codex-lead"
 [ "$agent" = hermes ] || hide "$HOME/.hermes"
 
 # Provider hosts, for agents whose keys live in credproxy (homelab H-16):

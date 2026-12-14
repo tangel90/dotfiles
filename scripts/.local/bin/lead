@@ -41,7 +41,8 @@ lead still writes the PR body, the merge message and its Comments itself.
         comes from that team. A pi
         worker gets ~/.pi/agent/roles/ROLE.md appended to its prompt, in abox
         too. A Codex worker runs `abox codex -p ROLE --no-daemon
-        --dangerously-bypass-approvals-and-sandbox`: the profile
+        --dangerously-bypass-approvals-and-sandbox` (and hook trust, and the
+        worktree trusted with --config): the profile
         ~/.codex/ROLE.config.toml holds model, effort and instructions, abox
         is the sandbox. Workers of every team reply to the lead with hmail.
         --also REPO (implementer, debugger, reviewer): the ticket also
@@ -503,9 +504,15 @@ def cmd_start(a):
         # In the abox sandbox, which replaces Codex's own (bubblewrap doesn't
         # nest it); --no-daemon keeps each worker in its own process, so no
         # shared Codex server runs with one box's rights for another.
+        # Codex asks to trust every new folder and every hook first, and
+        # saves the answer into the profile, which is read-only here: the
+        # worktree's trust goes in as a flag, and hooks run unchecked, which
+        # is safe in the box (they run in it too).
+        trust = 'projects={"%s"={trust_level="trusted"}}' % wt
         run(["ha", "--host", "--kind", "codex", "--typed", "--tab", "workers", name,
              "abox", "codex", "-p", a.role, "--no-daemon",
-             "--dangerously-bypass-approvals-and-sandbox"], cwd=wt)
+             "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust",
+             "--config", trust], cwd=wt)
     elif engine == "opencode":
         team = root / ".opencode/agents"
         agent_dir = team.resolve() if team.is_symlink() else Path.home() / ".config/opencode/agents"
