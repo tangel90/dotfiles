@@ -1,0 +1,22 @@
+[Unit]
+Description=Hermes gateway in abox: ntfy, the notes jobs, every Hermes client (VPS)
+# Without it, Hermes's gateway ran only after a client (`abox hermes`) started
+# it, so after a reboot nothing polled dumps or answered on ntfy until Thomas
+# opened Hermes (notes-app N-63). Enable on the VPS only:
+#   systemctl --user enable --now hermes-gateway.service
+
+[Service]
+# abox, hermes and herdr live in ~/.local/bin, which a user service's PATH lacks.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# The box's writable folder is the research desk, as for `abox hermes` there:
+# abox refuses a Hermes client in another folder while this gateway runs.
+WorkingDirectory=%h/projects/hermes
+# --replace takes over from a gateway a client started (same box folder);
+# --external-supervisor makes in-chat restarts and updates exit back to
+# systemd instead of spawning a detached gateway outside this unit.
+ExecStart=%h/.local/bin/abox hermes gateway run --replace --external-supervisor --quiet
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target
