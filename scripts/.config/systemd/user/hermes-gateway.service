@@ -15,6 +15,12 @@ WorkingDirectory=%h/projects/hermes
 # --external-supervisor makes in-chat restarts and updates exit back to
 # systemd instead of spawning a detached gateway outside this unit.
 ExecStart=%h/.local/bin/abox hermes gateway run --replace --external-supervisor --quiet
+# systemd's SIGTERM reaches abox's bwrap, which exits and takes the gateway
+# down with SIGKILL (--die-with-parent): Hermes logged "exited UNCLEANLY" and
+# ran no shutdown. So the gateway itself gets SIGTERM first and up to 60 s to
+# finish (it lets running agents wind down, notifies ntfy, closes its DB).
+ExecStop=/bin/sh -c 'p=$$(jq -r .pid %h/.hermes/gateway.pid 2>/dev/null); [ -n "$$p" ] && kill -TERM "$$p" 2>/dev/null || exit 0; for i in $$(seq 1 60); do kill -0 "$$p" 2>/dev/null || exit 0; sleep 1; done'
+TimeoutStopSec=90
 Restart=on-failure
 RestartSec=30
 
