@@ -86,7 +86,6 @@ if have codex; then
     stow_pkg "$repo/tools" codex
     herdr integration status 2>/dev/null | grep -q '^codex: current' || herdr integration install codex
     mkdir -p -m 700 "$HOME/.codex-lead"
-    ln -sfn "$repo/tools/codex/.codex/repo-lead.config.toml" "$HOME/.codex-lead/repo-lead.config.toml"
     CODEX_HOME=$HOME/.codex-lead herdr integration install codex >/dev/null
     [ -f "$HOME/.codex-lead/auth.json" ] || echo "Codex lead: log in once with CODEX_HOME=~/.codex-lead codex login --device-auth"
 fi
