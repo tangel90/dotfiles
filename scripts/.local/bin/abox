@@ -30,7 +30,7 @@
 #   all agents' state hidden.
 #
 #     opencode  ~/.local/share/opencode, ~/.local/state/opencode; herdr relay
-#     pi        ~/.pi; herdr relay
+#     pi        ~/.pi/agent/sessions; the rest of ~/.pi/agent a throwaway layer; herdr relay
 #     codex     ~/.codex (its ChatGPT login, sessions, the role profiles); herdr relay
 #     hermes    ~/.hermes; refuses to start next to an unboxed Hermes daemon
 #
@@ -220,7 +220,20 @@ case $agent in
         rw "$HOME/.local/state/opencode"
         want_relay=1 ;;
     pi)
-        [ -d "$HOME/.pi" ] && rw "$HOME/.pi"
+        # The unboxed hpi lead loads ~/.pi/agent (extensions run in its
+        # process, settings, models, roles, APPEND_SYSTEM.md), so the box
+        # writes there only into a throwaway layer (homelab H-81), like
+        # nvim's state above; only sessions/ reach the host, where the relay
+        # and a resume find them. pi writes settings, caches and crash logs
+        # on its own, so read-only would break it.
+        if [ -d "$HOME/.pi/agent" ]; then
+            if bwrap --help 2>&1 | grep -q -- --tmp-overlay; then
+                args+=(--overlay-src "$HOME/.pi/agent" --tmp-overlay "$HOME/.pi/agent")
+                rw "$HOME/.pi/agent/sessions"
+            else
+                echo "abox: this bwrap has no --tmp-overlay, so pi can't run boxed safely (homelab H-81)" >&2; exit 1
+            fi
+        fi
         want_relay=1 ;;
     codex)
         [ -d "$HOME/.codex" ] && rw "$HOME/.codex"
