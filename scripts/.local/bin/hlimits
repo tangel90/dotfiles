@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # hlimits: print the 5-hour usage windows for herdr's tab bar
 # (ui.tab_bar_right), one entry per service with a mark in front:
-# ✻ Claude, ◇ OpenCode Go and ◆ the pay-as-you-go balance left, e.g.
-# "✻ 42% ↻1h20 · ◇ 7% ↻3h05 · ◆ $8.62 left".
+# ✻ Claude, ◎ Codex, ◇ OpenCode Go and ◆ the pay-as-you-go balance left,
+# e.g. "✻ 42% ↻1h20 · ◎ 12% ↻4h10 · ◇ 7% ↻3h05 · ◆ $8.62 left".
+# ~/.config/hlimits/hide (untracked) leaves out the marks it lists, one per
+# line: claude, codex, go, balance.
 # The weekly windows are left out.
 #
 # ✻ (U+273B), not ✳ (U+2733): ✳ has an emoji form, which Windows Terminal
@@ -28,9 +30,11 @@ render='
         | "\($mark) \($q)%" + (if $q > 0 then " ↻\(left($reset - $now))" else "" end);'
 now=$(date +%s)
 parts=()
+hide_file="${XDG_CONFIG_HOME:-$HOME/.config}/hlimits/hide"
+hidden() { [ -r "$hide_file" ] && grep -qx "$1" "$hide_file"; }
 
 # ✻ Claude: the 5-hour window, cached by statusline-command.sh.
-if [ -r "$cache" ]; then
+if [ -r "$cache" ] && ! hidden claude; then
     p=$(jq -r --argjson now "$now" "$render"'
         if .five_hour then entry("✻"; .five_hour.used_percentage; .five_hour.resets_at) else empty end' "$cache")
     [ -n "$p" ] && parts+=("$p")
@@ -50,12 +54,29 @@ if [ "$oc" = "$local_oc" ] || [ -r "$url_file" ]; then
         curl -fsS -m 2 "$(head -1 "$url_file")" -o "$oc.tmp" 2>/dev/null && mv -f "$oc.tmp" "$oc" || { rm -f "$oc.tmp"; touch -c "$oc"; }
     fi
     if [ -s "$oc" ]; then
-        p=$(jq -r --argjson now "$now" "$render"'
-            if .rolling then entry("◇"; .rolling.percent; .rolling.resets_at) else empty end' "$oc" 2>/dev/null)
-        [ -n "$p" ] && parts+=("$p")
+        # ◎ Codex: its 5-hour window, written beside limits.json by
+        # cxlimits (run after oclimits on the VPS) from Codex's sessions.
+        cx=${oc%/*}/codex-limits.json
+        [ "$oc" = "$local_oc" ] || cx="${XDG_CACHE_HOME:-$HOME/.cache}/codex-limits.json"
+        if ! hidden codex; then
+            if [ "$oc" != "$local_oc" ] && { [ ! -e "$cx" ] || [ $(( now - $(stat -c %Y "$cx") )) -ge 60 ]; }; then
+                cxurl=$(head -1 "$url_file"); cxurl=${cxurl%/*}/codex-limits.json
+                curl -fsS -m 2 "$cxurl" -o "$cx.tmp" 2>/dev/null && mv -f "$cx.tmp" "$cx" || { rm -f "$cx.tmp"; touch -c "$cx"; }
+            fi
+            if [ -s "$cx" ]; then
+                p=$(jq -r --argjson now "$now" "$render"'
+                    if .rolling then entry("◎"; .rolling.percent; .rolling.resets_at) else empty end' "$cx" 2>/dev/null)
+                [ -n "$p" ] && parts+=("$p")
+            fi
+        fi
+        if ! hidden go; then
+            p=$(jq -r --argjson now "$now" "$render"'
+                if .rolling then entry("◇"; .rolling.percent; .rolling.resets_at) else empty end' "$oc" 2>/dev/null)
+            [ -n "$p" ] && parts+=("$p")
+        fi
         # ◆ the pay-as-you-go balance left, as oclimits keeps it from the
         # top-ups (oclimits --topup), or what was spent while it doesn't.
-        p=$(jq -r 'if .balance then "◆ $\(.balance.left) left"
+        p=; hidden balance || p=$(jq -r 'if .balance then "◆ $\(.balance.left) left"
                    elif .budget and .budget.limit then
                      "◆ $\(.budget.spent * 100 | round / 100)" else empty end' "$oc" 2>/dev/null)
         [ -n "$p" ] && parts+=("$p")

@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""cxlimits: write Codex's ChatGPT plan usage to
+~/.cache/opencode-status/codex-limits.json, for hlimits' tab bar entry.
+
+Codex reports no usage anywhere but in its sessions: every answer's
+token_count event in ~/.codex*/sessions/**/rollout-*.jsonl carries
+rate_limits (primary: the 5-hour window, secondary: the weekly one, each
+used_percent, window_minutes, resets_at). This takes the newest such event
+from the newest sessions of every Codex home (~/.codex for the boxed
+workers, ~/.codex-lead for hcx) and writes
+
+    {"rolling": {"percent": P, "resets_at": T}, "weekly": {...}, "seen": T}
+
+next to oclimits' limits.json, in the folder Tailscale Serve publishes on
+the tailnet. Run after oclimits by oclimits.service (every 2 minutes); the
+numbers are as fresh as the last Codex answer. Writes nothing when no
+session has them. Standard library only.
+"""
+import glob
+import json
+import os
+import sys
+
+HOMES = [os.path.expanduser(p) for p in ("~/.codex", "~/.codex-lead")]
+OUT = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                   "opencode-status", "codex-limits.json")
+FILES = 6          # newest session files looked at
+TAIL = 512 * 1024  # bytes read from each file's end
+
+
+def newest_limits(path):
+    """(event time, rate_limits) of the file's last token_count, or None."""
+    with open(path, "rb") as f:
+        size = f.seek(0, os.SEEK_END)
+        f.seek(max(0, size - TAIL))
+        lines = f.read().splitlines()
+    for line in reversed(lines):
+        if b'"rate_limits"' not in line:
+            continue
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        rl = (e.get("payload") or {}).get("rate_limits")
+        if isinstance(rl, dict) and isinstance(rl.get("primary"), dict):
+            return os.path.getmtime(path), rl
+    return None
+
+
+def window(w):
+    if not isinstance(w, dict) or w.get("used_percent") is None:
+        return None
+    return {"percent": w["used_percent"], "resets_at": w.get("resets_at"),
+            "window_minutes": w.get("window_minutes")}
+
+
+def main():
+    files = [f for h in HOMES for f in glob.glob(os.path.join(h, "sessions", "**", "rollout-*.jsonl"), recursive=True)]
+    files.sort(key=os.path.getmtime, reverse=True)
+    best = None
+    for f in files[:FILES]:
+        try:
+            got = newest_limits(f)
+        except OSError:
+            continue
+        if got and (best is None or got[0] > best[0]):
+            best = got
+    if not best:
+        return
+    seen, rl = best
+    out = {"rolling": window(rl["primary"]), "weekly": window(rl.get("secondary")), "seen": int(seen)}
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    tmp = OUT + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(out, f)
+    os.replace(tmp, OUT)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:  # the tab bar keeps the last copy
+        print(f"cxlimits: {type(e).__name__}: {e}", file=sys.stderr)
+
