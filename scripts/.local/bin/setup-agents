@@ -77,6 +77,12 @@ for d in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
 done
 stow_pkg "$repo" scripts
 for pkg in claude herdr devcontainer agents; do stow_pkg "$repo/tools" "$pkg"; done
+# The Codex team's role profiles go into ~/.codex, where Codex keeps its
+# state too: only where Codex is installed, with herdr's session hook.
+if have codex; then
+    stow_pkg "$repo/tools" codex
+    herdr integration status 2>/dev/null | grep -q '^codex: current' || herdr integration install codex
+fi
 
 say "herdr integration"
 # Writes ~/.claude/hooks/herdr-agent-state.sh and its SessionStart entry in

@@ -31,6 +31,7 @@
 #
 #     opencode  ~/.local/share/opencode, ~/.local/state/opencode; herdr relay
 #     pi        ~/.pi; herdr relay
+#     codex     ~/.codex (its ChatGPT login, sessions, the role profiles); herdr relay
 #     hermes    ~/.hermes; refuses to start next to an unboxed Hermes daemon
 #
 # Workers report to their lead with `hmail send`, which only writes a file
@@ -40,7 +41,7 @@
 #
 # Not covered: every agent reads its own provider key to work (OpenCode's in
 # its database in ~/.local/share/opencode, pi's ~/.pi/agent/auth.json,
-# Hermes' ~/.hermes/.env). Revoke a key at its provider if an agent ever misbehaves.
+# Hermes' ~/.hermes/.env, Codex's ChatGPT login in ~/.codex/auth.json). Revoke a key at its provider if an agent ever misbehaves.
 # Claude's transcripts (~/.claude/projects) stay readable to every box.
 
 set -euo pipefail
@@ -221,6 +222,9 @@ case $agent in
     pi)
         [ -d "$HOME/.pi" ] && rw "$HOME/.pi"
         want_relay=1 ;;
+    codex)
+        [ -d "$HOME/.codex" ] && rw "$HOME/.codex"
+        want_relay=1 ;;
     hermes)
         [ -d "$HOME/.hermes" ] && rw "$HOME/.hermes"
         [ -z "$dry" ] && hermes_guard ;;
@@ -230,6 +234,7 @@ esac
 # token in ~/.hermes/.env, which a worker could otherwise read and use.
 [ "$agent" = opencode ] || { hide "$HOME/.local/share/opencode"; hide "$HOME/.local/state/opencode"; }
 [ "$agent" = pi ] || hide "$HOME/.pi"
+[ "$agent" = codex ] || hide "$HOME/.codex"
 [ "$agent" = hermes ] || hide "$HOME/.hermes"
 
 # Provider hosts, for agents whose keys live in credproxy (homelab H-16):

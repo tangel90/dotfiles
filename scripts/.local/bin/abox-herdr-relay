@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """abox-herdr-relay LISTEN PANE -- CMD [ARGS...]: the only way from an abox
-box to herdr. CMD and ARGS are what abox runs in the box (opencode, pi).
+box to herdr. CMD and ARGS are what abox runs in the box (opencode, pi,
+codex).
 
 abox hides herdr's socket from the box: through it a boxed worker could run
 `herdr pane run <pane> CMD` in any pane, the lead's and plain shells
@@ -18,13 +19,15 @@ reports, for the box's own pane:
 
 The session is agent_session_id for OpenCode (ses_ and letters and
 digits) and agent_session_path for pi (a resolved path to a .jsonl file
-in ~/.pi/agent/sessions/); anything else is refused. herdr keeps it and,
+in ~/.pi/agent/sessions/) and agent_session_id for Codex (a UUID); anything
+else is refused. herdr keeps it and,
 when it restores panes after a restart, resumes the agent with it. Its
 built-in resume command is the bare `opencode --session ID` or `pi
 --session PATH`, which ran outside the box with full rights, in a
 session the box chose (homelab H-17, shown with a scratch herdr). So
 every forwarded session comes with resume_argv, which herdr prefers:
-`abox CMD ARGS... --session REF`, ARGS without an earlier --session,
+`abox CMD ARGS... --session REF` (Codex: `abox codex ARGS... resume ID`,
+its own resume command), ARGS without an earlier --session,
 --continue or --resume. herdr resumes in the pane's saved folder, so
 abox boxes the same worktree again. If ARGS can't go in a resume
 command (an apostrophe or a control character, which herdr refuses),
@@ -55,6 +58,7 @@ TIMEOUT = 3
 MAX_CONN = 8  # at once; more wait in the listen queue
 STATES = {"working", "idle", "blocked", "done", "unknown"}
 OPENCODE_ID = re.compile(r"ses_[A-Za-z0-9]{1,64}")
+CODEX_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 PI_SESSIONS = os.path.realpath(os.path.expanduser("~/.pi/agent/sessions")) + "/"
 PATH_CHARS = re.compile(r"[A-Za-z0-9_.:/-]{1,512}")
 SESSION_FLAGS = {"--session", "-s", "--continue", "-c", "--resume", "-r"}
@@ -77,7 +81,8 @@ def is_start_source(v, agent):
 
 
 def is_session_id(v, agent):
-    return agent == "opencode" and isinstance(v, str) and OPENCODE_ID.fullmatch(v) is not None
+    pattern = {"opencode": OPENCODE_ID, "codex": CODEX_ID}.get(agent)
+    return pattern is not None and isinstance(v, str) and pattern.fullmatch(v) is not None
 
 
 def is_session_path(v, agent):
@@ -142,7 +147,7 @@ def rebuild(req, pane, agent, resume=None):
         if method == "pane.report_agent_session":
             return None, "this box's command can't be resumed through abox, so its session isn't reported"
     elif ref:
-        out["resume_argv"] = [*resume, "--session", ref]
+        out["resume_argv"] = [*resume, "resume", ref] if agent == "codex" else [*resume, "--session", ref]
     rid = req.get("id")
     rid = rid if isinstance(rid, str) and len(rid) <= MAX_STR else "abox-relay"
     return {"id": rid, "method": method, "params": out}, None
