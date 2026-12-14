@@ -55,7 +55,7 @@ lead still writes the PR body, the merge message and its Comments itself.
     lead ship ID --body FILE [--merge-msg FILE] [--dry-run]
         Pushes the ticket's Branch, opens its PR (or reuses PR:), posts the
         reviewer's last Comment on it, and merges with --squash only when the
-        repo's CLAUDE.md has a "## Merging" section (then --merge-msg is
+        repo's CLAUDE.md or AGENTS.md has a "## Merging" section (then --merge-msg is
         required: subject on line 1, body after a blank line), pulling the
         default branch afterwards. Then closes the ticket's worker panes,
         removes its worktrees and sets Status (done or review), PR and Owner
@@ -584,9 +584,11 @@ def cmd_ship(a):
     default = quiet(["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], cwd=root)[1].split("/")[-1] or "main"
     if branch in (default, f"agent/{default}"):
         sys.exit("lead: refusing to ship the default branch")
-    merging = "\n## Merging" in "\n" + (root / "CLAUDE.md").read_text() if (root / "CLAUDE.md").is_file() else False
+    # The repo's rules: CLAUDE.md, and AGENTS.md, which Codex reads instead.
+    rules = "".join("\n" + (root / f).read_text() for f in ("CLAUDE.md", "AGENTS.md") if (root / f).is_file())
+    merging = "\n## Merging" in rules
     if merging and not a.merge_msg:
-        sys.exit("lead: this repo's CLAUDE.md allows merging; pass --merge-msg FILE (subject, blank line, body)")
+        sys.exit("lead: this repo's CLAUDE.md or AGENTS.md allows merging; pass --merge-msg FILE (subject, blank line, body)")
     review = last_review_comment(ticket, topic)
     if not review:
         sys.exit(f"lead: no Comment from rev-{topic} in {ticket.name}; review first, or post it by hand")
@@ -665,9 +667,9 @@ def cmd_ship(a):
     add_comment(ticket, my_name() or "lead", f"shipped: PR {url}" + (f", squash-merged as {merged}" if merged else ", merged" if merging else ", waiting for Thomas to merge")
                 + "; workers closed, worktrees removed.")
     check_ticket(root, ticket)
-    deploy = merging and "\n## Deploy" in "\n" + (root / "CLAUDE.md").read_text()
+    deploy = merging and "\n## Deploy" in rules
     if deploy:
-        say(f"{tid} merged. Next: deploy as CLAUDE.md's '## Deploy' says, then note the result in the ticket.")
+        say(f"{tid} merged. Next: deploy as the '## Deploy' section (CLAUDE.md or AGENTS.md) says, then note the result in the ticket.")
     say(f"{tid} shipped. Good moment to /clear the lead{' after the deploy' if deploy else ''}: the state is in tickets/.")
 
 
