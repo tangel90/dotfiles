@@ -244,6 +244,9 @@ def team_engine(a, me):
     if lead_engine not in ENGINES:
         lead_engine = None
     if a.role == "ux-designer":
+        if lead_engine == "codex" or a.engine == "codex":
+            sys.exit("lead: the Codex team has no ux-designer (Thomas, 2026-12-14): the implementer "
+                     "designs the UI as part of its build ticket")
         if a.engine == "opencode":
             sys.exit("lead: the ux-designer is Claude on both teams; drop --engine")
         return "claude"
