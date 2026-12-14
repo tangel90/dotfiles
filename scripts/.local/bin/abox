@@ -173,7 +173,15 @@ unset DBUS_SESSION_BUS_ADDRESS SSH_AUTH_SOCK
 # another box would run it with that box's writable folder. So start Hermes
 # here only when no daemon runs, or when it runs in a box of this same folder.
 hermes_guard() {
-    local home=${HERMES_HOME:-$HOME/.hermes} pid p prev line box=
+    local home=${HERMES_HOME:-$HOME/.hermes} pid p prev line box= i
+    # A named profile (-p NAME, --profile NAME) has its own home and its own
+    # gateway, under ~/.hermes/profiles/NAME: check that one.
+    for ((i = 2; i <= $#; i++)); do
+        case ${!i} in
+            -p|--profile) local j=$((i + 1)); [ -n "${!j:-}" ] && home=$HOME/.hermes/profiles/${!j} ;;
+            --profile=*) home=$HOME/.hermes/profiles/${!i#--profile=} ;;
+        esac
+    done
     pid=$(jq -r '.pid // empty' "$home/gateway.pid" 2>/dev/null) || return 0
     [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] || return 0
     tr '\0' ' ' <"/proc/$pid/cmdline" | grep -q 'gateway run' || return 0   # stale pid file
@@ -240,7 +248,7 @@ case $agent in
         want_relay=1 ;;
     hermes)
         [ -d "$HOME/.hermes" ] && rw "$HOME/.hermes"
-        [ -z "$dry" ] && hermes_guard ;;
+        [ -z "$dry" ] && hermes_guard "$@" ;;
 esac
 # Every other agent's state is hidden, not only read-only: it holds that
 # agent's provider key, its sessions and tokens such as Hermes' Discord bot
