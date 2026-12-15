@@ -18,7 +18,7 @@ and, as an excluded command, from Claude's sandbox). Two things hand it over:
   the human's next prompt, so a message waiting on a focused pane rides along
   with what the human sends.
 
-The input box counts as empty when Claude's `❯` line between the two rules
+The input box counts as empty when Claude's `❯` line (Codex's `›`) between the two rules
 holds nothing or only dimmed text (its `Try "..."` hint and its suggested
 next prompt, such as "merged it, what's next": typed text is never dim), or, for any harness, when the screen is still exactly what it
 was when the agent turned idle (nothing was typed since).
@@ -306,11 +306,11 @@ def strip_ansi(text):
     return ESC.sub("", text)
 
 
-def all_dim(ansi_line):
-    """True when every visible character after the first ❯ is drawn dim
-    (SGR 2). Claude dims its suggested next prompt and its hints; what the
+def all_dim(ansi_line, sign="❯"):
+    """True when every visible character after the first prompt sign is drawn
+    dim (SGR 2). Claude dims its suggested next prompt and its hints; what the
     human types is drawn normally."""
-    _, sep, line = ansi_line.partition("❯")
+    _, sep, line = ansi_line.partition(sign)
     if not sep:
         return False
     dim, pos, seen = False, 0, False
@@ -331,25 +331,33 @@ def all_dim(ansi_line):
     return seen
 
 
-def claude_input_empty(screen, ansi=None):
+def claude_input_empty(screen, ansi=None, sign="❯"):
     """Claude's input box: the lines between the last two full rules,
-    the first starting with ❯. None when the layout isn't recognised.
+    the first starting with the prompt sign. None when the layout isn't recognised.
     ansi, the same screen with colours, lets dimmed text count as empty."""
     lines = screen.splitlines()
     rules = [i for i, l in enumerate(lines) if RULE.match(l)]
     if len(rules) < 2:
         return None
     body = lines[rules[-2] + 1 : rules[-1]]
-    if not body or not body[0].lstrip().startswith("❯"):
+    if not body or not body[0].lstrip().startswith(sign):
         return None
     rest = body[0].lstrip()[1:]
     if re.fullmatch(r'\s*Try "[^"]*"\s*', rest) and len(body) == 1:
         return True  # Claude's dimmed suggestion, not typed text
     if ansi is not None and len(body) == 1 and rest.replace("\u00a0", " ").strip():
-        prompts = [l for l in ansi.splitlines() if "❯" in l]
-        if prompts and all_dim(prompts[-1]):
+        prompts = [l for l in ansi.splitlines() if sign in l]
+        if prompts and all_dim(prompts[-1], sign):
             return True  # suggested next prompt, drawn dim
     return all(not s.replace(" ", " ").strip() for s in [rest, *body[1:]])
+
+
+def codex_input_empty(screen, ansi=None):
+    """Codex's input box: Claude's layout with › as the prompt sign and a
+    dimmed placeholder ("Ask Codex to do anything"). Without this a focused
+    Codex lead got no mail at all, since only a box known to be empty is
+    typed into there."""
+    return claude_input_empty(screen, ansi, "›")
 
 
 def opencode_input_empty(screen):
@@ -397,7 +405,7 @@ def pi_input_empty(screen):
     return all(not s.replace(" ", " ").strip() for s in body)
 
 
-BOX_PARSERS = {"claude": claude_input_empty, "opencode": opencode_input_empty, "pi": pi_input_empty}
+BOX_PARSERS = {"claude": claude_input_empty, "codex": codex_input_empty, "opencode": opencode_input_empty, "pi": pi_input_empty}
 
 
 class Pane:
@@ -420,7 +428,7 @@ def input_empty(agent, st):
         return None
     parser = BOX_PARSERS.get(agent.get("agent"))
     if parser:
-        empty = parser(st.screen, st.ansi) if parser is claude_input_empty else parser(st.screen)
+        empty = parser(st.screen, st.ansi) if parser in (claude_input_empty, codex_input_empty) else parser(st.screen)
         if empty is not None:
             return empty
     if st.idle_screen is not None:
