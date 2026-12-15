@@ -322,8 +322,13 @@ def all_dim(ansi_line, sign="❯"):
             seen = True
         if m is None:
             break
-        for code in (m.group(1) or "0").replace(":", ";").split(";"):
-            if code in ("", "0", "22"):
+        codes = (m.group(1) or "0").split(";")
+        while codes:
+            code = codes.pop(0)
+            if code in ("38", "48", "58") and codes:
+                # A colour, 48;2;R;G;B or 48;5;N: its 2 doesn't mean dim.
+                del codes[: 4 if codes[0] == "2" else 2]
+            elif code in ("", "0", "22"):
                 dim = False
             elif code == "2":
                 dim = True
@@ -352,12 +357,30 @@ def claude_input_empty(screen, ansi=None, sign="❯"):
     return all(not s.replace(" ", " ").strip() for s in [rest, *body[1:]])
 
 
+BACKGROUND = re.compile(r"\x1b\[(?:[0-9;:]*;)?(48;[0-9;:]+)m")
+
+
 def codex_input_empty(screen, ansi=None):
-    """Codex's input box: Claude's layout with › as the prompt sign and a
-    dimmed placeholder ("Ask Codex to do anything"). Without this a focused
-    Codex lead got no mail at all, since only a box known to be empty is
-    typed into there."""
-    return claude_input_empty(screen, ansi, "›")
+    """Codex's input box, which starts with › and holds a dimmed placeholder
+    ("Ask Codex to do anything") while empty. Codex draws it in two ways: as a
+    shaded block where it knows the terminal's background colour (in herdr),
+    else between two rules like Claude's (in tmux). Messages already sent
+    show as the same block higher up, so only the last one counts; should
+    that be a sent message, its text isn't dim and the answer is False."""
+    rows = (ansi or "").splitlines()
+    prompts = [i for i, l in enumerate(rows) if strip_ansi(l).startswith("›")]
+    shade = BACKGROUND.search(rows[prompts[-1]]) if prompts else None
+    if not shade:
+        return claude_input_empty(screen, ansi, "›")
+    first = rows[prompts[-1]]
+    if strip_ansi(first)[1:].replace("\u00a0", " ").strip() and not all_dim(first, "›"):
+        return False
+    for row in rows[prompts[-1] + 1 :]:
+        if shade.group(1) not in row:
+            break  # below the block: model, folder, hints
+        if strip_ansi(row).replace("\u00a0", " ").strip():
+            return False  # a further line of the draft
+    return True
 
 
 def opencode_input_empty(screen):
