@@ -664,7 +664,7 @@ def last_review_comment(path, topic):
             blocks.append(cur)
         elif cur is not None:
             cur.append(line)
-    mine = [b for b in blocks if re.match(rf"- \d{{4}}-\d{{2}}-\d{{2}} rev-{re.escape(topic)}:", b[0])]
+    mine = [b for b in blocks if re.match(rf"- \d{{4}}-\d{{2}}-\d{{2}} rev-{re.escape(topic)}(?: \([^)]*\))?:", b[0])]
     return "\n".join(mine[-1]).strip() if mine else None
 
 
