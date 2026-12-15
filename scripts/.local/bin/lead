@@ -652,8 +652,9 @@ def cmd_start(a):
     say(f"{name} {pane or '(dry run)'}")
 
 
-def last_review_comment(path, topic):
-    """The last Comment written by rev-TOPIC, with its continuation lines."""
+def last_review_comment(path, *topics):
+    """The last Comment written by rev-TOPIC (any of the topics), with its
+    continuation lines."""
     text = path.read_text().split("\n## Comments", 1)
     if len(text) < 2:
         return None
@@ -664,7 +665,8 @@ def last_review_comment(path, topic):
             blocks.append(cur)
         elif cur is not None:
             cur.append(line)
-    mine = [b for b in blocks if re.match(rf"- \d{{4}}-\d{{2}}-\d{{2}} rev-{re.escape(topic)}(?: \([^)]*\))?:", b[0])]
+    names = "|".join(map(re.escape, topics))
+    mine = [b for b in blocks if re.match(rf"- \d{{4}}-\d{{2}}-\d{{2}} rev-(?:{names})(?: \([^)]*\))?:", b[0])]
     return "\n".join(mine[-1]).strip() if mine else None
 
 
@@ -676,7 +678,7 @@ def cmd_ship(a):
     branch = f.get("Branch", "")
     if not branch.startswith("agent/"):
         sys.exit(f"lead: {ticket.name} has no Branch: agent/... line")
-    topic = branch[len("agent/"):]
+    full = topic = branch[len("agent/"):]  # a debugger's: fix-TOPIC
     for pre in ("fix-", "design-"):
         if topic.startswith(pre):
             topic = topic[len(pre):]
@@ -689,9 +691,11 @@ def cmd_ship(a):
     merging = "\n## Merging" in rules
     if merging and not a.merge_msg:
         sys.exit("lead: this repo's CLAUDE.md or AGENTS.md allows merging; pass --merge-msg FILE (subject, blank line, body)")
-    review = last_review_comment(ticket, topic)
+    # A debugger's branch is agent/fix-TOPIC, and its reviewer, started on
+    # that branch, is rev-fix-TOPIC.
+    review = last_review_comment(ticket, topic, full)
     if not review:
-        sys.exit(f"lead: no Comment from rev-{topic} in {ticket.name}; review first, or post it by hand")
+        sys.exit(f"lead: no Comment from rev-{full} in {ticket.name}; review first, or post it by hand")
 
     # The other repo first (--also at start): its branch goes onto that repo's
     # checked-out branch, rebased when that moved on, fast-forward only. A
@@ -754,15 +758,15 @@ def cmd_ship(a):
 
     for x in herdr_agents():
         n = x.get("name") or ""
-        if re.fullmatch(rf"(impl|rev|dbg|ux)-{re.escape(topic)}", n):
+        if re.fullmatch(rf"(impl|rev|dbg|ux)-({re.escape(topic)}|{re.escape(full)})", n):
             run(["herdr", "pane", "close", x["pane_id"]], capture=True)
-    for wt_name in (topic, f"{topic}-review", f"fix-{topic}", f"design-{topic}"):
+    for wt_name in dict.fromkeys((topic, f"{topic}-review", f"{full}-review", f"fix-{topic}", f"design-{topic}")):
         wt = root / ".claude/worktrees" / wt_name
         if wt.is_dir():
             run(["git", "worktree", "remove", str(wt)], cwd=root)
     if also:
         gone = []
-        for wt_name in (topic, f"{topic}-review", f"fix-{topic}"):
+        for wt_name in dict.fromkeys((topic, f"{topic}-review", f"{full}-review", f"fix-{topic}")):
             wt = also / ".claude/worktrees" / wt_name
             gone += [root / ".claude/worktrees" / wt_name, wt]
             if wt.is_dir():
