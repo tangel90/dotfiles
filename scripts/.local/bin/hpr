@@ -53,7 +53,7 @@ if [ "${1:-}" = __merge ]; then
             echo "merged #$n"
             lead=${repo##*/}-lead
             if herdr agent get "$lead" >/dev/null 2>&1; then
-                HMAIL_FROM=human hmail send "$lead" "[hpr] the human squash-merged PR #$n ($subject). Set its ticket done, close its workers and worktrees; deploy only as this repo's CLAUDE.md says." \
+                HMAIL_FROM=human hmail send "$lead" "[hpr] the human squash-merged PR #$n ($subject). Set its ticket done, close its workers and worktrees; deploy only as this repo's CLAUDE.md or AGENTS.md says." \
                     && echo "told $lead"
             else
                 echo "no $lead running on this machine to tell"
