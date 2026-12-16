@@ -156,6 +156,22 @@ for d in "$HOME"/.agents/skills/*/; do
     l="$HOME/.claude/skills/$n"
     [ -e "$l" ] || [ -L "$l" ] || { ln -s "../../.agents/skills/$n" "$l" && echo "linked skill $n for Claude"; }
 done
+# Codex reads ~/.agents/skills too, but skips a SKILL.md that is itself a link,
+# as every stowed one is. Both its homes get links to the folders that hold
+# the real files; skills with a real SKILL.md it finds on its own.
+if have codex; then
+    for h in "$HOME/.codex" "$HOME/.codex-lead"; do
+        mkdir -p "$h/skills"
+        for l in "$h"/skills/*; do
+            [ -L "$l" ] && [ ! -e "$l" ] && rm "$l" && echo "removed dead skill link $l"
+        done
+        for f in "$HOME"/.agents/skills/*/SKILL.md; do
+            [ -L "$f" ] && [ -e "$f" ] || continue
+            l="$h/skills/$(basename "$(dirname "$f")")"
+            [ -e "$l" ] || [ -L "$l" ] || { ln -s "$(dirname "$(readlink -f "$f")")" "$l" && echo "linked skill ${l##*/} for Codex in ${h##*/}"; }
+        done
+    done
+fi
 if have hermes && ! hermes config get skills.external_dirs 2>/dev/null | grep -q '\.agents/skills'; then
     hermes config set skills.external_dirs '["~/.agents/skills"]' >/dev/null && echo "Hermes reads ~/.agents/skills"
 fi

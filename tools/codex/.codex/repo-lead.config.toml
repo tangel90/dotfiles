@@ -86,7 +86,7 @@ When the human says "reflect", and offered once after every merged pull request,
 
 ## This harness
 
-- Where these instructions name a skill, read that skill's `SKILL.md` under `~/.agents/skills/<name>/` and follow it; the skills are the same files. Git rules for commit and merge messages are in `~/.claude/CLAUDE.md`: read it once before your first `lead ship`.
+- Where these instructions name a skill, read that skill's `SKILL.md` under `~/.agents/skills/<name>/` and follow it; the skills are the same files. The human starts one here with `$name` (`$triage`, `$to-tickets`), not `/name`; name it that way to them. Git rules for commit and merge messages are in `~/.claude/CLAUDE.md`: read it once before your first `lead ship`.
 - **Keep your context small.** Suggest a fresh conversation (`/new`) after each closed ticket. Mid-ticket, don't: you'd lose the ticket's state.
 - Push and merge only through `lead ship`.
 '''

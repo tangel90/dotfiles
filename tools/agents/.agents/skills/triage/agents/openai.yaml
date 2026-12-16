@@ -1,0 +1,4 @@
+# Codex's counterpart of disable-model-invocation in SKILL.md: only the
+# human starts this skill ($triage).
+policy:
+  allow_implicit_invocation: false
