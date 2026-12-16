@@ -143,8 +143,14 @@ def event_problems(obj):
         lo = 1 if k == "round" else 0
         if not (isinstance(v, int) and not isinstance(v, bool) and v >= lo):
             probs.append(f"{k} must be an integer >= {lo}")
-    if ev == "review-round" and obj.get("verdict") not in VERDICTS:
-        probs.append(f"verdict {obj.get('verdict')!r} not one of {', '.join(sorted(VERDICTS))}")
+    if ev == "review-round":
+        verdict, imp = obj.get("verdict"), obj.get("important")
+        if verdict not in VERDICTS:
+            probs.append(f"verdict {verdict!r} not one of {', '.join(sorted(VERDICTS))}")
+        elif isinstance(imp, int) and not isinstance(imp, bool) and imp >= 0:
+            want = "changes-requested" if imp else "approved"
+            if verdict != want:
+                probs.append(f"important={imp} goes with verdict {want}, not {verdict}")
     if ev == "status":
         if obj.get("new") not in STATUSES:
             probs.append(f"new {obj.get('new')!r} not one of {', '.join(STATUSES)}")

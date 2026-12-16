@@ -115,7 +115,7 @@ Append with `tickets.py event EVENT TICKET ACTOR k=v ...`, which validates one l
 
     python3 -I ~/.agents/skills/tickets/tickets.py --dir <tickets-folder> event review-round AW-2 rev-x commit=abc1234 important=0 nit=1 verdict=approved
 
-Omit `round=` and the script numbers it, one past the highest round logged for this ticket, under a lock, so two reviewers writing at once get different numbers; `round` must be >= 1 when given, and any key outside the event's payload is refused. `--validate` checks a line without writing it. `round`, `important` and `nit` are integers; the verdict is one of the two documented values.
+Omit `round=` and the script numbers it, one past the highest round logged for this ticket, under a lock, so two reviewers writing at once get different numbers; `round` must be >= 1 when given, and any key outside the event's payload is refused. `--validate` checks a line without writing it. `round`, `important` and `nit` are integers; the verdict follows from `important`: `changes-requested` when it is above 0, `approved` when it is 0 (nits alone don't hold a branch back). The writer and `check` refuse any other pair.
 
 For a Status change outside `lead`, use the Brief's status helper, which edits the `Status:` line (every other byte of the file stays as it was) and records the transition in one path:
 
