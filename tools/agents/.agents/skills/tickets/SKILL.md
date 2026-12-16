@@ -121,7 +121,7 @@ For a Status change outside `lead`, use the Brief's status helper, which edits t
 
     python3 -I ~/.agents/skills/tickets/tickets.py --dir <tickets-folder> status AW-2 review --actor core-worker
 
-`lead start`, `lead ship` and the reviewer call `event` themselves, and `lead` records its Status transitions. Each event is appended after the step it describes succeeds; `--dry-run` prints the event commands and writes nothing. A `merged` event's `merge_commit` is the squash commit's short sha read live from origin right after the merge (`-` only if that lookup fails), so a failing `git pull` cannot lose the fact. `tickets.py check` ignores events.jsonl as a ticket (it globs `*.md`) but validates every line of it. No-op status transitions (old == new) write nothing. A direct hand edit of a ticket's `Status:` line is not logged — use `tickets.py status`.
+`lead start`, `lead ship` and the reviewer call `event` themselves, and `lead` records its Status transitions. Each event is appended after the step it describes succeeds; `--dry-run` prints the event commands and writes nothing. A `merged` event's `merge_commit` is the short sha of the pull request's own merge commit, asked of GitHub right after the merge (`-` only if that lookup fails). `lead ship` writes it, the Status and the Comment before its `git pull`, so a failing pull cannot lose them, and a rerun on a merged pull request adds only what is missing. `tickets.py check` ignores events.jsonl as a ticket (it globs `*.md`) but validates every line of it. No-op status transitions (old == new) write nothing. A direct hand edit of a ticket's `Status:` line is not logged — use `tickets.py status`.
 
 ## Writers
 

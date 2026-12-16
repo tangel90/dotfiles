@@ -56,10 +56,12 @@ lead still writes the PR body, the merge message and its Comments itself.
         Pushes the ticket's Branch, opens its PR (or reuses PR:), posts the
         reviewer's last Comment on it, and merges with --squash only when the
         repo's CLAUDE.md or AGENTS.md has a "## Merging" section (then --merge-msg is
-        required: subject on line 1, body after a blank line), pulling the
-        default branch afterwards. Then closes the ticket's worker panes,
-        removes its worktrees and sets Status (done or review), PR and Owner
-        lead, with a dated Comment. With --also at start, it first puts that
+        required: subject on line 1, body after a blank line). Then sets
+        Status (done or review), PR and Owner lead, with a dated Comment,
+        pulls the default branch after a merge, closes the ticket's worker
+        panes and removes its worktrees. A rerun on a PR that is already
+        merged skips the push, the review comment and the merge, and does
+        what is left. With --also at start, it first puts that
         repo's branch onto the repo's checked-out branch (rebased if needed,
         fast-forward only; the review was the gate, as that repo has no pull
         requests), then removes the worktrees there, the branch and the
@@ -657,6 +659,41 @@ def cmd_start(a):
     say(f"{name} {pane or '(dry run)'}")
 
 
+def pr_view(url):
+    """The PR as GitHub has it now: state, its own merge commit, its head."""
+    return json.loads(run(["gh", "pr", "view", url, "--json", "state,mergeCommit,headRefOid"],
+                          capture=True, mutate=False))
+
+
+def merge_commit(url):
+    """Short sha of the commit this PR was merged as, or None. Asked of the
+    PR, not of origin's head, which can be another PR's commit by now."""
+    for attempt in range(5):  # right after the merge GitHub may not have it yet
+        if attempt:
+            time.sleep(1)
+        code, out = quiet(["gh", "pr", "view", url, "--json", "mergeCommit"])
+        try:
+            oid = (json.loads(out).get("mergeCommit") or {}).get("oid") if code == 0 else None
+        except ValueError:
+            oid = None
+        if oid:
+            return oid[:7]
+    return None
+
+
+def merge_logged(tickets_dir, url):
+    """Whether events.jsonl has a merged event for this PR already."""
+    log = tickets_dir / "events.jsonl"
+    for raw in log.read_bytes().split(b"\n") if log.is_file() else []:
+        try:
+            e = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and e.get("event") == "merged" and e.get("url") == url:
+            return True
+    return False
+
+
 def last_review_comment(path, *topics):
     """The last Comment written by rev-TOPIC (any of the topics), with its
     continuation lines."""
@@ -702,6 +739,18 @@ def cmd_ship(a):
     if not review:
         sys.exit(f"lead: no Comment from rev-{full} in {ticket.name}; review first, or post it by hand")
 
+    # A rerun after the merge (a failed pull, say) must not push the branch
+    # back, comment again or merge again. Commits made after that merge are in
+    # no PR, though, so they stop it.
+    url = f.get("PR", "")
+    created = not url.startswith("http")
+    pr = {} if created else pr_view(url)
+    was_merged = pr.get("state") == "MERGED"
+    if was_merged and branch_exists(root, branch) and \
+            quiet(["git", "merge-base", "--is-ancestor", branch, pr["headRefOid"]], cwd=root)[0] == 1:
+        sys.exit(f"lead: {url} is merged, but {branch} has commits that were not in it; "
+                 f"clear the ticket's PR: line to ship them in a new PR")
+
     # The other repo first (--also at start): its branch goes onto that repo's
     # checked-out branch, rebased when that moved on, fast-forward only. A
     # failure here stops before anything is pushed, so ship can run again.
@@ -727,34 +776,43 @@ def cmd_ship(a):
             run(["git", "merge", "--ff-only", branch], cwd=also)
             say(f"+ {also}: {ahead} commit(s) from {branch} on {base}")
 
-    run(["git", "push", "-u", "origin", branch], cwd=root)
-    url = f.get("PR", "")
-    created = not url.startswith("http")
-    if created:
-        url = run(["gh", "pr", "create", "--head", branch, "--base", default,
-                   "--title", f"{title} ({tid})", "--body-file", a.body], cwd=root, capture=True) or "(dry run)"
-        say(f"+ PR {url}")
-        emit("pr-opened", tid, actor, root / "tickets", url=url)
-    # P1: write PR: as soon as the PR exists, before the merge and the pull,
-    # so a failure after the merge cannot lose it (and a rerun reuses the PR).
-    set_fields(ticket, {"PR": url})
-    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as tmp:
-        tmp.write(f"Review ({tid}), from the ticket:\n\n{review}\n")
-    run(["gh", "pr", "comment", url, "--body-file", tmp.name], cwd=root)
-    os.unlink(tmp.name)
+    if was_merged:
+        say(f"+ {url} is already merged: no push, PR comment or merge")
+    else:
+        run(["git", "push", "-u", "origin", branch], cwd=root)
+        if created:
+            url = run(["gh", "pr", "create", "--head", branch, "--base", default,
+                       "--title", f"{title} ({tid})", "--body-file", a.body], cwd=root, capture=True) or "(dry run)"
+            say(f"+ PR {url}")
+            emit("pr-opened", tid, actor, root / "tickets", url=url)
+        # P1: write PR: as soon as the PR exists, before the merge and the pull,
+        # so a failure after the merge cannot lose it (and a rerun reuses the PR).
+        set_fields(ticket, {"PR": url})
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as tmp:
+            tmp.write(f"Review ({tid}), from the ticket:\n\n{review}\n")
+        run(["gh", "pr", "comment", url, "--body-file", tmp.name], cwd=root)
+        os.unlink(tmp.name)
+        if merging:
+            subject, _, body = Path(a.merge_msg).read_text().partition("\n")
+            run(["gh", "pr", "merge", url, "--squash", "--delete-branch",
+                 "--subject", subject.strip(), "--body", body.strip()], cwd=root)
 
-    merged = None
-    if merging:
-        subject, _, body = Path(a.merge_msg).read_text().partition("\n")
-        run(["gh", "pr", "merge", url, "--squash", "--delete-branch",
-             "--subject", subject.strip(), "--body", body.strip()], cwd=root)
-        # N1: the squash commit is on origin/<default> now (pushed by gh).
-        # Read it live and emit merged BEFORE the local pull, so a failing or
-        # skipped pull cannot lose the fact; ls-remote also gives the real sha
-        # on a checkout that is not on the default branch.
-        head = quiet(["git", "ls-remote", "origin", f"refs/heads/{default}"], cwd=root)[1].split()[:1]
-        merged = head[0][:7] if head else "-"
-        emit("merged", tid, actor, root / "tickets", url=url, merge_commit=merged)
+    # Record the result before the pull and the cleanup, which can fail. On a
+    # rerun only what is missing is written.
+    merged = merging or was_merged
+    commit = merge_commit(url) if merged and not DRY else None
+    if merging and not merge_logged(root / "tickets", url):
+        emit("merged", tid, actor, root / "tickets", url=url, merge_commit=commit or "-")
+    new_status = "done" if merged else "review"
+    set_fields(ticket, {"Status": new_status, "Owner": "lead"})
+    emit("status", tid, actor, root / "tickets", old=f.get("Status", "") or "-", new=new_status)
+    how = "squash-merged" if merging else "merged"  # without Merging, Thomas merged it his way
+    note = f"shipped: PR {url}, " + (f"{how} as {commit}." if commit else "merged." if merged
+                                     else "waiting for Thomas to merge.")
+    if f": {note}" not in ticket.read_text():
+        add_comment(ticket, actor, note)
+
+    if merged:
         current = quiet(["git", "branch", "--show-current"], cwd=root)[1]
         if current == default:
             run(["git", "pull", "--ff-only"], cwd=root)
@@ -783,11 +841,6 @@ def cmd_ship(a):
         if not DRY:
             state.unlink()
 
-    new_status = "done" if merging else "review"
-    set_fields(ticket, {"Status": new_status, "Owner": "lead"})
-    emit("status", tid, actor, root / "tickets", old=f.get("Status", "") or "-", new=new_status)
-    add_comment(ticket, actor, f"shipped: PR {url}" + (f", squash-merged as {merged}" if merged else ", merged" if merging else ", waiting for Thomas to merge")
-                + "; workers closed, worktrees removed.")
     check_ticket(root, ticket)
     deploy = merging and "\n## Deploy" in rules
     if deploy:
