@@ -15,8 +15,11 @@ edits a ticket file. All find the tickets/ folder by walking up from the
 current directory (or --dir).
 """
 import argparse
+import contextlib
 import datetime
+import fcntl
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -152,22 +155,34 @@ def event_problems(obj):
     return probs
 
 
+@contextlib.contextmanager
+def log_lock(d):
+    """One writer at a time, from reading the log to appending to it. The lock
+    is on the tickets folder, so a refused event leaves no file behind."""
+    fd = os.open(d, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def next_round(d, ticket):
-    """One past the review rounds already logged for this ticket (which has a
-    single worker branch), so a restarted reviewer need not count by hand."""
+    """One past the highest review round logged for this ticket (which has a
+    single worker branch), so a restarted reviewer need not count by hand.
+    Lines that aren't JSON objects are skipped; check reports them."""
     path = d / "events.jsonl"
-    n = 0
-    if path.is_file():
-        for raw in path.read_text(encoding="utf-8").split("\n"):
-            if not raw.strip():
-                continue
-            try:
-                obj = json.loads(raw)
-            except ValueError:
-                continue
-            if obj.get("event") == "review-round" and obj.get("ticket") == ticket:
-                n += 1
-    return n + 1
+    top = 0
+    for raw in path.read_bytes().split(b"\n") if path.is_file() else []:
+        try:
+            obj = json.loads(raw)
+        except ValueError:  # also an empty line, and bytes that aren't UTF-8
+            continue
+        if isinstance(obj, dict) and obj.get("event") == "review-round" and obj.get("ticket") == ticket:
+            n = obj.get("round")
+            if isinstance(n, int) and not isinstance(n, bool):
+                top = max(top, n)
+    return top + 1
 
 
 def build_event(d, event, ticket, actor, pairs):
@@ -208,8 +223,8 @@ def build_event(d, event, ticket, actor, pairs):
 
 
 def write_event_line(d, line):
-    """Append one complete line (one write under O_APPEND). A hand edit can
-    drop the final newline; add one first so lines are never glued together."""
+    """Append one complete line (one write under O_APPEND), inside log_lock.
+    A hand edit can drop the final newline; add one first so lines are never glued together."""
     path = d / "events.jsonl"
     prefix = ""
     if path.is_file() and path.stat().st_size:
@@ -300,10 +315,12 @@ def main():
     if not d.is_dir():
         sys.exit(f"no folder {d}")
     if a.cmd == "event":
-        append_event(d, a.event, a.ticket, a.actor, a.payload, validate=a.validate)
+        with log_lock(d):
+            append_event(d, a.event, a.ticket, a.actor, a.payload, validate=a.validate)
         return
     if a.cmd == "status":
-        cmd_status(d, a.id, a.new, a.actor)
+        with log_lock(d):
+            cmd_status(d, a.id, a.new, a.actor)
         return
     ts = load(d)
     by_id = {t["id"]: t for t in ts}
