@@ -5,8 +5,10 @@
 Codex reports no usage anywhere but in its sessions: every answer's
 token_count event in ~/.codex*/sessions/**/rollout-*.jsonl carries
 rate_limits (primary: the 5-hour window, secondary: the weekly one, each
-used_percent, window_minutes, resets_at). This takes the newest such event
-from the newest sessions of every Codex home (~/.codex for the boxed
+used_percent, window_minutes, resets_at). This takes the newest such event,
+by its own timestamp (a turn refused at the limit touches the file but logs no
+windows, so the file's time would make an old number look new), from the
+newest sessions of every Codex home (~/.codex for the boxed
 workers, ~/.codex-lead for hcx) and writes
 
     {"rolling": {"percent": P, "resets_at": T}, "weekly": {...}, "seen": T}
@@ -16,6 +18,7 @@ the tailnet. Run after oclimits by oclimits.service (every 2 minutes); the
 numbers are as fresh as the last Codex answer. Writes nothing when no
 session has them. Standard library only.
 """
+import datetime
 import glob
 import json
 import os
@@ -43,7 +46,7 @@ def newest_limits(path):
             continue
         rl = (e.get("payload") or {}).get("rate_limits")
         if isinstance(rl, dict) and isinstance(rl.get("primary"), dict):
-            return os.path.getmtime(path), rl
+            return datetime.datetime.fromisoformat(e["timestamp"]).timestamp(), rl
     return None
 
 
@@ -61,7 +64,7 @@ def main():
     for f in files[:FILES]:
         try:
             got = newest_limits(f)
-        except OSError:
+        except (OSError, KeyError, ValueError):
             continue
         if got and (best is None or got[0] > best[0]):
             best = got
