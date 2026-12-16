@@ -180,7 +180,7 @@ model = "opencode/deepseek-v4.1-flash"
 thinking = "max"
 label = "DeepSeek V4.1 Flash"
 
-# Codex (since 2026-12-14), on Thomas's ChatGPT Pro login (`codex login`,
+# Codex (since 2026-12-14), on Thomas's ChatGPT Plus login (`codex login`,
 # kept in ~/.codex; credproxy later). The 6.3 series has one model so far,
 # GPT-6.3 Astra; the reviewer and debugger run GPT-6.2 Sol, the everyday
 # coding model with the larger context. effort is Codex's
