@@ -260,12 +260,13 @@ def cmd_status(d, tid, new, actor):
     if len(hits) != 1:
         sys.exit(f"status: expected one ticket for {canonical}, found {len(hits)}")
     path = hits[0]["path"]
-    lines = path.read_text(encoding="utf-8").splitlines()
-    end = next((i for i, l in enumerate(lines) if l.startswith("## ")), len(lines))
+    # Bytes, with each line's own ending kept: only the Status line changes.
+    lines = path.read_bytes().splitlines(keepends=True)
+    end = next((i for i, l in enumerate(lines) if l.startswith(b"## ")), len(lines))
     idx = old = None
     for i in range(end):
-        k, sep, v = lines[i].partition(":")
-        if sep and not lines[i].startswith("#") and k.strip() == "Status":
+        k, sep, v = lines[i].decode("utf-8").partition(":")
+        if sep and not k.startswith("#") and k.strip() == "Status":
             idx, old = i, v.strip()
             break
     if idx is None:
@@ -274,8 +275,9 @@ def cmd_status(d, tid, new, actor):
         print(f"status: {path.name} already {new}; nothing to do")
         return
     obj, line = build_event(d, "status", canonical, actor, [f"old={old}", f"new={new}"])
-    lines[idx] = f"Status: {new}"
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    ending = lines[idx][len(lines[idx].rstrip(b"\r\n")):]
+    lines[idx] = f"Status: {new}".encode() + ending
+    path.write_bytes(b"".join(lines))
     write_event_line(d, line)
     print(f"status: {path.name} {old} -> {new}")
 
