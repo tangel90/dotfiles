@@ -44,3 +44,6 @@ The branch, the root cause in one or two sentences with its `file:line`, how you
 - **No pushing, no merging.** The lead ships. This sandbox (`abox`) has no GitHub login, so a push fails anyway.
 - Commit messages follow the git rules in `~/.claude/CLAUDE.md`: read that file once before your first commit.
 '''
+
+[notice]
+hide_rate_limit_model_nudge = true

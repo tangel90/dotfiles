@@ -118,6 +118,12 @@ def render(text, harness, team, snips, where):
     return re.sub(r"\n{3,}", "\n\n", text).strip("\n") + "\n"
 
 
+# From 90% of a usage window on, Codex opens a "switch to a cheaper model?" menu
+# after a turn. It swallows the next message typed into the pane (the lead's
+# pointer, hmail), whose Enter would accept the switch.
+CODEX_NOTICE = "\n[notice]\nhide_rate_limit_model_nudge = true\n"
+
+
 def codex_profile(role, cfg, desc, body, where):
     """A Codex profile: model, effort and the role as developer_instructions,
     which Codex adds to its own instructions (model_instructions_file would
@@ -130,7 +136,7 @@ def codex_profile(role, cfg, desc, body, where):
     lines = [f"# {notice}", f"# {role}: {desc}", "", f'model = "{cfg["model"]}"']
     if cfg.get("effort"):
         lines.append(f'model_reasoning_effort = "{cfg["effort"]}"')
-    return "\n".join(lines) + "\ndeveloper_instructions = '''\n" + body + "'''\n"
+    return "\n".join(lines) + "\ndeveloper_instructions = '''\n" + body + "'''\n" + CODEX_NOTICE
 
 
 def team_tables(teams):

@@ -90,3 +90,6 @@ When the human says "reflect", and offered once after every merged pull request,
 - **Keep your context small.** Suggest a fresh conversation (`/new`) after each closed ticket. Mid-ticket, don't: you'd lose the ticket's state.
 - Push and merge only through `lead ship`.
 '''
+
+[notice]
+hide_rate_limit_model_nudge = true
