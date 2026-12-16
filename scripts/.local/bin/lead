@@ -61,7 +61,8 @@ lead still writes the PR body, the merge message and its Comments itself.
         pulls the default branch after a merge, closes the ticket's worker
         panes and removes its worktrees. A rerun on a PR that is already
         merged skips the push, the review comment and the merge, and does
-        what is left. With --also at start, it first puts that
+        what is left; it stops if the branch has commits that PR did not
+        contain. With --also at start, it first puts that
         repo's branch onto the repo's checked-out branch (rebased if needed,
         fast-forward only; the review was the gate, as that repo has no pull
         requests), then removes the worktrees there, the branch and the
@@ -660,8 +661,8 @@ def cmd_start(a):
 
 
 def pr_view(url):
-    """The PR as GitHub has it now: state, its own merge commit, its head."""
-    return json.loads(run(["gh", "pr", "view", url, "--json", "state,mergeCommit,headRefOid"],
+    """The PR as GitHub has it now: state, number, its own merge commit, its head."""
+    return json.loads(run(["gh", "pr", "view", url, "--json", "state,number,mergeCommit,headRefOid"],
                           capture=True, mutate=False))
 
 
@@ -741,15 +742,23 @@ def cmd_ship(a):
 
     # A rerun after the merge (a failed pull, say) must not push the branch
     # back, comment again or merge again. Commits made after that merge are in
-    # no PR, though, so they stop it.
+    # no PR, though, so they stop it. The PR's head can have moved on GitHub
+    # ("Update branch"), so it is fetched first (--dry-run too: it only adds
+    # objects), and when git can't compare the two, that stops it as well.
     url = f.get("PR", "")
     created = not url.startswith("http")
     pr = {} if created else pr_view(url)
     was_merged = pr.get("state") == "MERGED"
-    if was_merged and branch_exists(root, branch) and \
-            quiet(["git", "merge-base", "--is-ancestor", branch, pr["headRefOid"]], cwd=root)[0] == 1:
-        sys.exit(f"lead: {url} is merged, but {branch} has commits that were not in it; "
-                 f"clear the ticket's PR: line to ship them in a new PR")
+    if was_merged and branch_exists(root, branch):
+        run(["git", "fetch", "--no-tags", "--no-write-fetch-head", "origin", f"refs/pull/{pr['number']}/head"],
+            cwd=root, capture=True, mutate=False)
+        code = quiet(["git", "merge-base", "--is-ancestor", branch, pr["headRefOid"]], cwd=root)[0]
+        if code == 1:
+            sys.exit(f"lead: {url} is merged, but {branch} has commits that were not in it; "
+                     f"clear the ticket's PR: line to ship them in a new PR")
+        if code:
+            sys.exit(f"lead: {url} is merged, but git can't tell whether {branch} has commits that were not in it "
+                     f"(merge-base exit {code}, PR head {pr['headRefOid'][:7]}); nothing recorded or removed")
 
     # The other repo first (--also at start): its branch goes onto that repo's
     # checked-out branch, rebased when that moved on, fast-forward only. A
