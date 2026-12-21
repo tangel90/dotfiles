@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # dictate: voice input for any focused window, so for every agent pane
-# (Claude, OpenCode, pi, Hermes, local or on the VPS through herdr). Bound to a
-# KDE global shortcut: press once and speak; recording stops by itself after
-# 2 s of silence (or at a second press). The speech is transcribed locally by
+# (Claude, OpenCode, pi, Hermes, local or on the VPS through herdr). Hold the
+# shortcut, speak, let go; or tap it, and recording stops by itself after 2 s
+# of silence (or at a second tap). dictate-hotkey.service listens for the key
+# (see dictate-hotkey) and calls this. The speech is transcribed locally by
 # whisper.cpp on the GPU and pasted into the focused window. Audio never
 # leaves this machine.
 #
 # Silence only counts once you have spoken: ffmpeg's silencedetect reports
 # each silent stretch with its start time, and one starting at 0 (before the
-# first word) is ignored. KDE shortcuts report no key release, so real
-# push-to-talk isn't possible here; stop-on-silence gives one press instead.
+# first word) is ignored. While the key is held it doesn't count at all.
 #
 # Pasting, not typing: wtype doesn't work on KWin, and `ydotool type` mangles
 # umlauts on a German layout. So the text goes to the clipboard and ydotool
@@ -23,6 +23,12 @@
 #
 #   dictate          start recording, or stop it early
 #   dictate --cancel stop recording and throw it away
+# For dictate-hotkey:
+#   dictate --hold     start, and ignore silence until --tap or --release
+#   dictate --tap      the key was only tapped: stop after silence
+#   dictate --release  the key was let go: stop now
+#   dictate --stop     stop now, if recording
+#   dictate --busy     exit 0 while a dictation runs
 #
 # Tuning: DICTATE_SILENCE (seconds, default 2), DICTATE_NOISE_DB (what counts
 # as silence, default -35; the Wave:3 room floor is about -42), DICTATE_MODEL.
@@ -37,11 +43,22 @@ wav="$dir/rec.wav"
 log="$dir/ffmpeg.log"
 pidf="$dir/rec.pid"
 cancelf="$dir/cancel"
+holdf="$dir/hold"       # the key is held: silence doesn't stop the recording
+readyf="$dir/ready"     # audio arrives, so a stop signal ends in a transcript
+lockf="$dir/lock"       # held by the worker
 mkdir -p "$dir"
 
 note() { notify-send -a dictate -t "${2:-1500}" -h string:x-canonical-private-synchronous:dictate "$1" 2>/dev/null || true; }
 
-recording() { [ -f "$pidf" ] && kill -0 "$(cat "$pidf")" 2>/dev/null; }
+recording() { [ -f "$readyf" ] && kill -0 "$(cat "$pidf" 2>/dev/null)" 2>/dev/null; }
+busy() { ! flock -n "$lockf" true; }
+# Before audio arrives there is nothing to stop; silence ends it then.
+stop() { recording && kill -INT "$(cat "$pidf")" 2>/dev/null || true; }
+start() {
+    [ -r "$model" ] || { note "dictate: model missing: $model" 5000; exit 1; }
+    rm -f "$readyf"
+    setsid "$0" --worker </dev/null >/dev/null 2>&1 &
+}
 
 # Turns the default microphone's card off and on again in PipeWire. After a
 # suspend the Wave:3 can stay open without sending any audio (2026-12-21).
@@ -82,7 +99,9 @@ start_recording() {
 # and pastes. Runs detached from the shortcut that started it.
 worker() {
     local ff starts ends last
-    rm -f "$cancelf"
+    exec 9>"$lockf"
+    flock -n 9 || return 0
+    rm -f "$cancelf" "$readyf"
     if ! start_recording; then
         note "Microphone sends no audio, resetting it…" 10000
         if ! reset_mic || ! start_recording; then
@@ -90,9 +109,15 @@ worker() {
             return
         fi
     fi
-    note "● Recording… stops after ${silence}s of silence" 600000
+    touch "$readyf"
+    if [ -f "$holdf" ]; then
+        note "● Recording… let go to paste" 600000
+    else
+        note "● Recording… stops after ${silence}s of silence" 600000
+    fi
     while kill -0 "$ff" 2>/dev/null; do
-        sleep 0.2
+        sleep 0.1
+        [ ! -f "$holdf" ] || continue
         starts=$(grep -c 'silence_start' "$log" || true)
         ends=$(grep -c 'silence_end' "$log" || true)
         [ "$starts" -gt "$ends" ] || continue        # no silence going on
@@ -106,7 +131,7 @@ worker() {
         fi
     done
     wait "$ff" 2>/dev/null || true
-    rm -f "$pidf"
+    rm -f "$pidf" "$readyf"
 
     if [ -f "$cancelf" ]; then
         rm -f "$wav" "$cancelf"
@@ -127,29 +152,47 @@ worker() {
         note "Nothing heard"
         return
     fi
-    printf '%s' "$text" | wl-copy
+    printf '%s' "$text" | wl-copy 9>&-
     # KEY_LEFTCTRL 29, KEY_LEFTSHIFT 42, KEY_V 47: press, then release.
     ydotool key 29:1 42:1 47:1 47:0 42:0 29:0 >/dev/null
     note "✓ ${text:0:80}"
 }
 
 case "${1:-}" in
+    "")
+        rm -f "$holdf"
+        if busy; then stop; else start; fi
+        ;;
+    --hold)
+        touch "$holdf"
+        start
+        ;;
+    --tap)
+        rm -f "$holdf"
+        note "● Recording… stops after ${silence}s of silence" 600000
+        ;;
+    --release)
+        # The last word is still on its way through the audio buffers.
+        sleep 0.3
+        rm -f "$holdf"
+        stop
+        ;;
+    --stop)
+        rm -f "$holdf"
+        stop
+        ;;
+    --busy)
+        busy
+        ;;
     --cancel)
+        rm -f "$holdf"
         if recording; then
             touch "$cancelf"
-            kill -INT "$(cat "$pidf")" 2>/dev/null || true
+            stop
         fi
         ;;
     --worker)
         worker
-        ;;
-    "")
-        if recording; then
-            kill -INT "$(cat "$pidf")" 2>/dev/null || true   # stop early, worker transcribes
-            exit 0
-        fi
-        [ -r "$model" ] || { note "dictate: model missing: $model" 5000; exit 1; }
-        setsid "$0" --worker </dev/null >/dev/null 2>&1 &
         ;;
     *)
         echo "usage: dictate [--cancel]" >&2

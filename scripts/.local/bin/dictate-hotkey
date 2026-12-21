@@ -1,0 +1,63 @@
+#!/usr/bin/python3
+"""dictate-hotkey: push-to-talk for dictate, run by dictate-hotkey.service.
+
+Hold the shortcut and speak, let go and the text is pasted. A tap (shorter
+than TAP seconds) records until you've been silent for 2 s, and a second tap
+stops that early.
+
+KDE only starts the program behind a .desktop shortcut and tells nobody about
+the key's release. It does send press and release for a shortcut that a
+program registers itself, so this registers "Dictate" with KGlobalAccel over
+D-Bus. Change the key in System Settings, Shortcuts; KEY is only the default.
+"""
+import os
+import subprocess
+import time
+
+from gi.repository import Gio, GLib
+
+NAME = "org.kde.kglobalaccel"
+ACTION = ["dictate", "hold", "Dictate", "Dictate (hold to talk, tap for hands-free)"]
+KEY = 0x10000000 | 0x02000000 | 0x44  # Qt's Meta+Shift+D
+PRESENT, IS_DEFAULT = 2, 8            # KGlobalAccel's flags; a changed key is kept
+TAP = 0.4
+
+DICTATE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "dictate")
+started = None  # when the press that began a recording came, while still held
+
+
+def dictate(*args):
+    return subprocess.run([DICTATE, *args]).returncode
+
+
+def on_signal(_bus, _sender, _path, _iface, signal, params):
+    global started
+    component, action, _ = params.unpack()
+    if [component, action] != ACTION[:2]:
+        return
+    if signal == "globalShortcutPressed":
+        if dictate("--busy") == 0:
+            dictate("--stop")
+        elif dictate("--hold") == 0:
+            started = time.monotonic()
+    elif signal == "globalShortcutReleased" and started is not None:
+        held, started = time.monotonic() - started, None
+        dictate("--tap" if held < TAP else "--release")
+
+
+def register(bus, *_):
+    """At the start, and again whenever KWin (which owns the name) restarts."""
+    def call(method, args):
+        bus.call_sync(NAME, "/kglobalaccel", "org.kde.KGlobalAccel", method, args,
+                      None, Gio.DBusCallFlags.NONE, 5000, None)
+    call("doRegister", GLib.Variant("(as)", (ACTION,)))
+    for flags in (IS_DEFAULT, PRESENT):
+        call("setShortcut", GLib.Variant("(asaiu)", (ACTION, [KEY], flags)))
+    print("shortcut registered", flush=True)
+
+
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+bus.signal_subscribe(NAME, "org.kde.kglobalaccel.Component", None,
+                     "/component/dictate", None, Gio.DBusSignalFlags.NONE, on_signal)
+Gio.bus_watch_name_on_connection(bus, NAME, Gio.BusNameWatcherFlags.NONE, register, None)
+GLib.MainLoop().run()
