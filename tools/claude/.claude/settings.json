@@ -16,7 +16,8 @@
       "Bash(herdr agent start *)",
       "Bash(herdr wait *)",
       "Bash(herdr tab list*)",
-      "Bash(herdr workspace list*)"
+      "Bash(herdr workspace list*)",
+      "Bash(hpeek *)"
     ],
     "deny": [
       "Bash(pass)",
@@ -165,6 +166,7 @@
     },
     "excludedCommands": [
       "herdr *",
+      "hpeek *",
       "sprint *",
       "trio",
       "trio *",
