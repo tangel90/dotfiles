@@ -16,7 +16,7 @@
 # presses ctrl+shift+v (Ghostty's paste; agent TUIs take it as one bracketed
 # paste). The clipboard keeps the text afterwards.
 #
-# Needs: ffmpeg (with pulse input), whisper-cpp + ggml-cuda, ydotool with
+# Needs: ffmpeg (with pulse input), pactl, jq, whisper-cpp + ggml-cuda, ydotool with
 # ydotoold running (and access to /dev/uinput), wl-copy, notify-send. Model
 # (once, ~550 MB): ~/.local/share/whisper/ggml-large-v3-turbo-q5_0.bin from
 # huggingface.co/ggerganov/whisper.cpp.
@@ -43,14 +43,53 @@ note() { notify-send -a dictate -t "${2:-1500}" -h string:x-canonical-private-sy
 
 recording() { [ -f "$pidf" ] && kill -0 "$(cat "$pidf")" 2>/dev/null; }
 
+# Turns the default microphone's card off and on again in PipeWire. After a
+# suspend the Wave:3 can stay open without sending any audio (2026-12-21).
+reset_mic() {
+    local src card profile
+    src=$(pactl get-default-source) || return 1
+    card=$(pactl -f json list sources | jq -r --arg s "$src" '.[] | select(.name == $s) | .properties["device.name"] // empty')
+    [ -n "$card" ] || return 1
+    profile=$(pactl -f json list cards | jq -r --arg c "$card" '.[] | select(.name == $c) | .active_profile // empty')
+    [ -n "$profile" ] && [ "$profile" != off ] || return 1
+    pactl set-card-profile "$card" off
+    sleep 1
+    pactl set-card-profile "$card" "$profile" || return 1
+    sleep 1
+    pactl set-default-source "$src"
+}
+
+# Starts ffmpeg (its pid in $ff) and waits up to 3 s for the first audio: it
+# prints "Input #0" once the microphone delivers. Fails if it doesn't.
+start_recording() {
+    rm -f "$wav" "$log"
+    ffmpeg -nostdin -hide_banner -f pulse -i default -ac 1 -ar 16000 \
+        -af "asetpts=PTS-STARTPTS,silencedetect=noise=${noise}dB:d=${silence}" -y "$wav" 2>"$log" &
+    ff=$!
+    echo "$ff" >"$pidf"
+    for _ in {1..30}; do
+        grep -q '^Input #0' "$log" 2>/dev/null && return 0
+        kill -0 "$ff" 2>/dev/null || break
+        sleep 0.1
+    done
+    kill -KILL "$ff" 2>/dev/null || true        # it ignores INT while it waits for audio
+    wait "$ff" 2>/dev/null || true
+    rm -f "$pidf"
+    return 1
+}
+
 # Records until silence after speech (or until stopped), then transcribes
 # and pastes. Runs detached from the shortcut that started it.
 worker() {
-    rm -f "$wav" "$log" "$cancelf"
-    ffmpeg -nostdin -hide_banner -f pulse -i default -ac 1 -ar 16000 \
-        -af "asetpts=PTS-STARTPTS,silencedetect=noise=${noise}dB:d=${silence}" -y "$wav" 2>"$log" &
-    local ff=$! starts ends last
-    echo "$ff" >"$pidf"
+    local ff starts ends last
+    rm -f "$cancelf"
+    if ! start_recording; then
+        note "Microphone sends no audio, resetting it…" 10000
+        if ! reset_mic || ! start_recording; then
+            note "No audio from the microphone. Unplug it and plug it in again." 8000
+            return
+        fi
+    fi
     note "● Recording… stops after ${silence}s of silence" 600000
     while kill -0 "$ff" 2>/dev/null; do
         sleep 0.2
@@ -59,7 +98,12 @@ worker() {
         [ "$starts" -gt "$ends" ] || continue        # no silence going on
         last=$(grep -o 'silence_start: [-0-9.]*' "$log" | tail -1 | cut -d' ' -f2)
         # A silence from the very start means nothing was said yet.
-        awk -v t="$last" 'BEGIN { exit !(t > 0.3) }' && kill -INT "$ff" 2>/dev/null
+        if awk -v t="$last" 'BEGIN { exit !(t > 0.3) }'; then
+            # Once only: ffmpeg may be gone already, and more than three
+            # signals make it quit without finishing the file.
+            kill -INT "$ff" 2>/dev/null || true
+            break
+        fi
     done
     wait "$ff" 2>/dev/null || true
     rm -f "$pidf"
