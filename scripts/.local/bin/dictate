@@ -1,15 +1,9 @@
 #!/usr/bin/env bash
 # dictate: voice input for any focused window, so for every agent pane
-# (Claude, OpenCode, pi, Hermes, local or on the VPS through herdr). Hold the
-# shortcut, speak, let go; or tap it, and recording stops by itself after 2 s
-# of silence (or at a second tap). dictate-hotkey.service listens for the key
-# (see dictate-hotkey) and calls this. The speech is transcribed locally by
-# whisper.cpp on the GPU and pasted into the focused window. Audio never
-# leaves this machine.
-#
-# Silence only counts once you have spoken: ffmpeg's silencedetect reports
-# each silent stretch with its start time, and one starting at 0 (before the
-# first word) is ignored. While the key is held it doesn't count at all.
+# (Claude, OpenCode, pi, Hermes, local or on the VPS through herdr). Hold
+# the shortcut, speak, let go. dictate-hotkey.service listens for the key and
+# calls this. The speech is transcribed locally by whisper.cpp on the GPU and
+# pasted into the focused window. Audio never leaves this machine.
 #
 # Pasting, not typing: wtype doesn't work on KWin, and `ydotool type` mangles
 # umlauts on a German layout. So the text goes to the clipboard and ydotool
@@ -21,44 +15,28 @@
 # (once, ~550 MB): ~/.local/share/whisper/ggml-large-v3-turbo-q5_0.bin from
 # huggingface.co/ggerganov/whisper.cpp.
 #
-#   dictate          start recording, or stop it early
-#   dictate --cancel stop recording and throw it away
-# For dictate-hotkey:
-#   dictate --hold     start, and ignore silence until --tap or --release
-#   dictate --tap      the key was only tapped: stop after silence
-#   dictate --release  the key was let go: stop now
-#   dictate --stop     stop now, if recording
-#   dictate --busy     exit 0 while a dictation runs
+# For dictate-hotkey, ID being a new number for each press:
+#   dictate --hold ID     the key went down: record
+#   dictate --release ID  the key was let go: transcribe and paste
+#   dictate --cancel ID   let go too soon: throw the recording away
 #
-# Tuning: DICTATE_SILENCE (seconds, default 2), DICTATE_NOISE_DB (what counts
-# as silence, default -35; the Wave:3 room floor is about -42), DICTATE_MODEL.
+# Tuning: DICTATE_MODEL, DICTATE_MAX (longest recording in seconds, default
+# 600, in case the release never arrives).
 
 set -euo pipefail
 
 model=${DICTATE_MODEL:-$HOME/.local/share/whisper/ggml-large-v3-turbo-q5_0.bin}
-silence=${DICTATE_SILENCE:-2}
-noise=${DICTATE_NOISE_DB:--35}
+max=${DICTATE_MAX:-600}
 dir="${XDG_RUNTIME_DIR:-/tmp}/dictate"
-wav="$dir/rec.wav"
+id=${2:-}
+wav="$dir/$id.wav"
 log="$dir/ffmpeg.log"
-pidf="$dir/rec.pid"
-cancelf="$dir/cancel"
-holdf="$dir/hold"       # the key is held: silence doesn't stop the recording
-readyf="$dir/ready"     # audio arrives, so a stop signal ends in a transcript
-lockf="$dir/lock"       # held by the worker
+holdf="$dir/$id.hold"       # exists while the key is held
+cancelf="$dir/$id.cancel"
+lockf="$dir/lock"           # one recording at a time
 mkdir -p "$dir"
 
 note() { notify-send -a dictate -t "${2:-1500}" -h string:x-canonical-private-synchronous:dictate "$1" 2>/dev/null || true; }
-
-recording() { [ -f "$readyf" ] && kill -0 "$(cat "$pidf" 2>/dev/null)" 2>/dev/null; }
-busy() { ! flock -n "$lockf" true; }
-# Before audio arrives there is nothing to stop; silence ends it then.
-stop() { recording && kill -INT "$(cat "$pidf")" 2>/dev/null || true; }
-start() {
-    [ -r "$model" ] || { note "dictate: model missing: $model" 5000; exit 1; }
-    rm -f "$readyf"
-    setsid "$0" --worker </dev/null >/dev/null 2>&1 &
-}
 
 # Turns the default microphone's card off and on again in PipeWire. After a
 # suspend the Wave:3 can stay open without sending any audio (2026-12-21).
@@ -80,10 +58,8 @@ reset_mic() {
 # prints "Input #0" once the microphone delivers. Fails if it doesn't.
 start_recording() {
     rm -f "$wav" "$log"
-    ffmpeg -nostdin -hide_banner -f pulse -i default -ac 1 -ar 16000 \
-        -af "asetpts=PTS-STARTPTS,silencedetect=noise=${noise}dB:d=${silence}" -y "$wav" 2>"$log" &
+    ffmpeg -nostdin -hide_banner -f pulse -i default -ac 1 -ar 16000 -t "$max" -y "$wav" 2>"$log" &
     ff=$!
-    echo "$ff" >"$pidf"
     for _ in {1..30}; do
         grep -q '^Input #0' "$log" 2>/dev/null && return 0
         kill -0 "$ff" 2>/dev/null || break
@@ -91,111 +67,63 @@ start_recording() {
     done
     kill -KILL "$ff" 2>/dev/null || true        # it ignores INT while it waits for audio
     wait "$ff" 2>/dev/null || true
-    rm -f "$pidf"
     return 1
 }
 
-# Records until silence after speech (or until stopped), then transcribes
-# and pastes. Runs detached from the shortcut that started it.
+# Records while the key is held, then transcribes and pastes. Runs detached.
 worker() {
-    local ff starts ends last
+    local ff text
+    trap 'rm -f "$wav" "$holdf" "$cancelf"' EXIT
+    # Waits for a recording that is just ending. The lock is given back
+    # before transcribing, so the next press can record meanwhile.
     exec 9>"$lockf"
-    flock -n 9 || return 0
-    rm -f "$cancelf" "$readyf"
+    flock -w 5 9 || return 0
     if ! start_recording; then
         note "Microphone sends no audio, resetting it…" 10000
         if ! reset_mic || ! start_recording; then
             note "No audio from the microphone. Unplug it and plug it in again." 8000
             return
         fi
+        [ -f "$holdf" ] || touch "$cancelf"     # let go during the reset
     fi
-    touch "$readyf"
-    if [ -f "$holdf" ]; then
-        note "● Recording… let go to paste" 600000
-    else
-        note "● Recording… stops after ${silence}s of silence" 600000
-    fi
-    while kill -0 "$ff" 2>/dev/null; do
-        sleep 0.1
-        [ ! -f "$holdf" ] || continue
-        starts=$(grep -c 'silence_start' "$log" || true)
-        ends=$(grep -c 'silence_end' "$log" || true)
-        [ "$starts" -gt "$ends" ] || continue        # no silence going on
-        last=$(grep -o 'silence_start: [-0-9.]*' "$log" | tail -1 | cut -d' ' -f2)
-        # A silence from the very start means nothing was said yet.
-        if awk -v t="$last" 'BEGIN { exit !(t > 0.3) }'; then
-            # Once only: ffmpeg may be gone already, and more than three
-            # signals make it quit without finishing the file.
-            kill -INT "$ff" 2>/dev/null || true
-            break
-        fi
-    done
+    [ ! -f "$holdf" ] || note "● Recording… let go to paste" 600000
+    while [ -f "$holdf" ] && kill -0 "$ff" 2>/dev/null; do sleep 0.05; done
+    # The last word is still on its way through the audio buffers.
+    [ -f "$cancelf" ] || sleep 0.3
+    kill -INT "$ff" 2>/dev/null || true
     wait "$ff" 2>/dev/null || true
-    rm -f "$pidf" "$readyf"
+    exec 9>&-
 
     if [ -f "$cancelf" ]; then
-        rm -f "$wav" "$cancelf"
-        note "Dictation cancelled"
+        note "Dictation ignored" 800
         return
     fi
     note "Transcribing…" 30000
 
     # -l auto: German, English or both mixed. The prompt only nudges spelling
     # of names the model wouldn't know.
-    local text
     text=$(whisper-cli -m "$model" -f "$wav" -l auto -nt -np \
             --prompt "Claude, herdr, OpenCode, Hermes, pi, abox, dotfiles, Ghostty, nvim." 2>/dev/null |
            tr '\n' ' ' | sed -E 's/\[[A-Z_ ]+\]//g; s/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]]{2,}/ /g')
-    rm -f "$wav"
-
     if [ -z "$text" ]; then
         note "Nothing heard"
         return
     fi
-    printf '%s' "$text" | wl-copy 9>&-
+    printf '%s' "$text" | wl-copy
     # KEY_LEFTCTRL 29, KEY_LEFTSHIFT 42, KEY_V 47: press, then release.
     ydotool key 29:1 42:1 47:1 47:0 42:0 29:0 >/dev/null
     note "✓ ${text:0:80}"
 }
 
-case "${1:-}" in
-    "")
-        rm -f "$holdf"
-        if busy; then stop; else start; fi
-        ;;
+[[ $id =~ ^[0-9]+$ ]] || { echo "usage: dictate --hold|--release|--cancel ID (see dictate-hotkey)" >&2; exit 2; }
+case $1 in
     --hold)
+        [ -r "$model" ] || { note "dictate: model missing: $model" 5000; exit 1; }
         touch "$holdf"
-        start
+        setsid "$0" --worker "$id" </dev/null >/dev/null 2>&1 &
         ;;
-    --tap)
-        rm -f "$holdf"
-        note "● Recording… stops after ${silence}s of silence" 600000
-        ;;
-    --release)
-        # The last word is still on its way through the audio buffers.
-        sleep 0.3
-        rm -f "$holdf"
-        stop
-        ;;
-    --stop)
-        rm -f "$holdf"
-        stop
-        ;;
-    --busy)
-        busy
-        ;;
-    --cancel)
-        rm -f "$holdf"
-        if recording; then
-            touch "$cancelf"
-            stop
-        fi
-        ;;
-    --worker)
-        worker
-        ;;
-    *)
-        echo "usage: dictate [--cancel]" >&2
-        exit 2
-        ;;
+    --release) rm -f "$holdf" ;;
+    --cancel) touch "$cancelf"; rm -f "$holdf" ;;
+    --worker) worker ;;
+    *) echo "dictate: unknown option $1" >&2; exit 2 ;;
 esac

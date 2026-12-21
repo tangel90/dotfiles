@@ -1,9 +1,8 @@
 #!/usr/bin/python3
 """dictate-hotkey: push-to-talk for dictate, run by dictate-hotkey.service.
 
-Hold the shortcut and speak, let go and the text is pasted. A tap (shorter
-than TAP seconds) records until you've been silent for 2 s, and a second tap
-stops that early.
+Hold the shortcut and speak, let go and the text is pasted. A press shorter
+than SHORTEST seconds is ignored.
 
 KDE only starts the program behind a .desktop shortcut and tells nobody about
 the key's release. It does send press and release for a shortcut that a
@@ -17,32 +16,34 @@ import time
 from gi.repository import Gio, GLib
 
 NAME = "org.kde.kglobalaccel"
-ACTION = ["dictate", "hold", "Dictate", "Dictate (hold to talk, tap for hands-free)"]
+ACTION = ["dictate", "hold", "Dictate", "Dictate (hold to talk)"]
 KEY = 0x10000000 | 0x02000000 | 0x44  # Qt's Meta+Shift+D
 PRESENT, IS_DEFAULT = 2, 8            # KGlobalAccel's flags; a changed key is kept
-TAP = 0.4
+SHORTEST = 1.0
 
 DICTATE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "dictate")
-started = None  # when the press that began a recording came, while still held
+held = None  # (id, start) of the press while the key is down
 
 
-def dictate(*args):
-    return subprocess.run([DICTATE, *args]).returncode
+def dictate(option, press):
+    return subprocess.run([DICTATE, option, str(press)]).returncode == 0
 
 
 def on_signal(_bus, _sender, _path, _iface, signal, params):
-    global started
+    global held
     component, action, _ = params.unpack()
     if [component, action] != ACTION[:2]:
         return
     if signal == "globalShortcutPressed":
-        if dictate("--busy") == 0:
-            dictate("--stop")
-        elif dictate("--hold") == 0:
-            started = time.monotonic()
-    elif signal == "globalShortcutReleased" and started is not None:
-        held, started = time.monotonic() - started, None
-        dictate("--tap" if held < TAP else "--release")
+        if held is not None:  # its release got lost (key repeat is a signal of its own)
+            dictate("--cancel", held[0])
+            held = None
+        press = time.time_ns()
+        if dictate("--hold", press):
+            held = press, time.monotonic()
+    elif signal == "globalShortcutReleased" and held is not None:
+        (press, start), held = held, None
+        dictate("--cancel" if time.monotonic() - start < SHORTEST else "--release", press)
 
 
 def register(bus, *_):
