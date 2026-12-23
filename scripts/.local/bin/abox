@@ -294,6 +294,32 @@ if [ -n "${tripwire[$agent]:-}" ]; then
     args+=(--ro-bind "$nd/$agent.hosts" /etc/hosts --ro-bind "$nd/$agent.nsswitch" /etc/nsswitch.conf)
 fi
 
+# A name for an agent started by hand in a pane (`abox hermes` typed in a new
+# tab): herdr lists it without one, and `herdr agent prompt`, hmail and ht
+# address agents by name. Outside the box, in the background: once herdr
+# lists an agent in this pane and it is still unnamed 3 s later (ha and
+# lead start name theirs themselves), it becomes AGENT, or AGENT-<folder>
+# when that is taken. Nothing happens if both are taken.
+upstream=${HERDR_SOCKET_PATH:-$HOME/.config/herdr/herdr.sock}
+if [ -z "$dry" ] && [ -n "${HERDR_PANE_ID:-}" ] && [ -S "$upstream" ] && command -v herdr >/dev/null; then
+    (
+        export HERDR_SOCKET_PATH=$upstream
+        mine() { herdr agent list 2>/dev/null | jq -c --arg p "$HERDR_PANE_ID" 'first(.result.agents[] | select(.pane_id == $p)) // empty'; }
+        for _ in {1..60}; do [ -n "$(mine)" ] && break; sleep 1; done
+        sleep 3
+        a=$(mine)
+        [ -n "$a" ] && [ "$(jq -r '.name // empty' <<<"$a")" = "" ] || exit 0
+        taken=$(herdr agent list | jq -r '.result.agents[].name // empty')
+        for n in "$agent" "$agent-$(basename "$top" | tr -c 'a-zA-Z0-9_\n-' '-' | tr 'A-Z' 'a-z')"; do
+            n=${n:0:32}
+            grep -qxF "$n" <<<"$taken" && continue
+            herdr agent rename "$HERDR_PANE_ID" "$n" && herdr pane rename "$HERDR_PANE_ID" "$n"
+            break
+        done
+    ) </dev/null >/dev/null 2>&1 &
+    disown
+fi
+
 # herdr inside the box: no socket at all, except abox-herdr-relay's, which
 # forwards only pane.report_agent and pane.report_agent_session for this
 # pane (OpenCode's and pi's status). It runs outside the box, listening in a
@@ -303,7 +329,6 @@ fi
 # Hermes has no such integration (herdr reads its screen), so it gets none.
 relay_dir= relay_pid=
 relay_sock=/tmp/abox-herdr/relay.sock
-upstream=${HERDR_SOCKET_PATH:-$HOME/.config/herdr/herdr.sock}
 unset HERDR_SOCKET_PATH HERDR_BIN_PATH
 if [ -n "$want_relay" ] && [ -n "${HERDR_PANE_ID:-}" ] && [ -S "$upstream" ]; then
     if [ -n "$dry" ]; then
