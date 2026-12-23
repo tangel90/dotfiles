@@ -182,8 +182,18 @@ if have codex; then
         done
     done
 fi
-if have hermes && ! hermes config get skills.external_dirs 2>/dev/null | grep -q '\.agents/skills'; then
-    hermes config set skills.external_dirs '["~/.agents/skills"]' >/dev/null && echo "Hermes reads ~/.agents/skills"
+# Not `hermes config get ... | grep -q`: grep stops at the first match, hermes
+# then fails writing the rest, and with pipefail that read as "missing" and
+# replaced a two-folder list (2026-12-23). An existing list is never replaced.
+if have hermes; then
+    dirs=$(hermes config get skills.external_dirs 2>/dev/null || true)
+    if grep -q '\.agents/skills' <<<"$dirs"; then
+        :
+    elif grep -q '^ *- ' <<<"$dirs"; then
+        echo "Hermes: add ~/.agents/skills to skills.external_dirs in ~/.hermes/config.yaml by hand"
+    else
+        hermes config set skills.external_dirs '["~/.agents/skills"]' >/dev/null && echo "Hermes reads ~/.agents/skills"
+    fi
 fi
 # agent-browser ships with terminal-browser but not on PATH; agents call it by
 # name. A real install (npm) on PATH wins.
