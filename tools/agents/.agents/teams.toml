@@ -1,6 +1,6 @@
 # Which model runs each role, per team. agents-gen writes a role's
 # definition for a harness only when that harness's team lists the role, so
-# the ux-designer and the tooling agents exist for Claude only.
+# the tooling agents exist for Claude only, the ux-designer for Claude and Codex.
 #
 # Per team: name (shown in the roles' text), clear (the command that starts a
 # fresh conversation), lead_start (how the human starts the lead).
@@ -204,6 +204,11 @@ label = "GPT-6.3 Astra"
 model = "gpt-6.2-sol"
 effort = "high"
 label = "GPT-6.2 Sol"
+
+[codex.roles.ux-designer]
+model = "gpt-6.3-astra"
+effort = "high"
+label = "GPT-6.3 Astra"
 
 [codex.roles.debugger]
 model = "gpt-6.2-sol"

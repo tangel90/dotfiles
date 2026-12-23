@@ -27,7 +27,7 @@ lead still writes the PR body, the merge message and its Comments itself.
         (~/.agents/teams.toml and ~/.agents/roles). --engine
         is only for runs without a lead (a plain shell, default claude); one
         that differs from the lead's team is refused. The ux-designer is
-        Claude on every team.
+        Codex (GPT-6.3 Astra) for a Codex lead and Claude on every other team.
         --model MODEL (Claude workers only) passes `--model MODEL` to claude
         through ha, to run one worker on another model (e.g. a reviewer on
         sonnet) and still send it the standard pointer with its name. Other
@@ -328,12 +328,12 @@ def team_engine(a, me):
     if lead_engine not in ENGINES:
         lead_engine = None
     if a.role == "ux-designer":
-        if lead_engine == "codex" or a.engine == "codex":
-            sys.exit("lead: the Codex team has no ux-designer (Thomas, 2026-12-14): the implementer "
-                     "designs the UI as part of its build ticket")
-        if a.engine == "opencode":
-            sys.exit("lead: the ux-designer is Claude on both teams; drop --engine")
-        return "claude"
+        # Codex has its own, so the two providers' designs can be compared
+        # (Thomas, 2026-12-23); the other teams use Claude's.
+        engine = "codex" if lead_engine == "codex" or (lead_engine is None and a.engine == "codex") else "claude"
+        if a.engine and a.engine != engine:
+            sys.exit(f"lead: your team's ux-designer is a {engine.capitalize()} agent; drop --engine")
+        return engine
     if lead_engine is None:
         return a.engine or "claude"
     if a.engine and a.engine != lead_engine:
@@ -578,6 +578,14 @@ def cmd_start(a):
             grant_rw(wt, also_wt)
         else:
             add_dirs.append(also_wt)
+
+    # A boxed designer writes the prototypes' site/ and commits there. Only
+    # site/, not the repo: its hooks, ./check and tools also run outside the
+    # box, so they stay read-only in it.
+    if proto and engine == "codex":
+        if not (proto / "site").is_dir():
+            sys.exit(f"lead: {proto} has no site/ folder")
+        grant_rw(wt, proto / "site")
 
     if engine == "pi":
         f, model, thinking = pi_role(a.role, root)
