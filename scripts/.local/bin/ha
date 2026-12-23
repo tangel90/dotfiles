@@ -51,6 +51,12 @@ name=${1,,}
 shift
 [[ $name =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || { echo "ha: agent name must start with a letter and contain only letters, digits, '-' or '_' (1-32 characters)" >&2; exit 2; }
 
+# HERDR_AGENT_PANE=1 keeps direnv (and the secrets .envrc files read) out of
+# the agent's shell; see .zshrc. AGENT_BROWSER_SESSION gives each agent its own
+# agent-browser session, also when it forgets --session: without either, all
+# agents share the session `default` and replace each other's page.
+pane_env=(--env HERDR_AGENT_PANE=1 --env "AGENT_BROWSER_SESSION=$name")
+
 # The caller's workspace, not whichever one the UI has focused. Asked via the
 # pane: HERDR_WORKSPACE_ID goes stale once the pane moves to another workspace.
 # --workspace is for callers without a pane of their own, like hp's popup.
@@ -76,12 +82,10 @@ if [ -n "$tab" ]; then
         | "\(.id) \(if .w >= 2 * .h then "right" else "down" end)"')
     # No usable layout: fall back to the tab's last pane, split right.
     [ -n "${target:-}" ] || { target=$(jq -r last <<<"$panes"); dir=right; }
-    pane=$(herdr pane split "$target" --direction "$dir" --cwd "$PWD" --env HERDR_AGENT_PANE=1 | jq -r .result.pane.pane_id)
+    pane=$(herdr pane split "$target" --direction "$dir" --cwd "$PWD" "${pane_env[@]}" | jq -r .result.pane.pane_id)
 else
-    pane=$(herdr tab create --workspace "$ws" --cwd "$PWD" --env HERDR_AGENT_PANE=1 --label "${group:-$name}" --focus | jq -r .result.root_pane.pane_id)
+    pane=$(herdr tab create --workspace "$ws" --cwd "$PWD" "${pane_env[@]}" --label "${group:-$name}" --focus | jq -r .result.root_pane.pane_id)
 fi
-# HERDR_AGENT_PANE=1 keeps direnv (and the secrets .envrc files read) out of
-# the agent's shell; see .zshrc.
 # Pane label too: herdr's sidebar has no token for the agent name, so the
 # agent rows show the pane label instead (config.toml). Unlike the tab label
 # it follows the pane when hbreak or a move takes it elsewhere.
