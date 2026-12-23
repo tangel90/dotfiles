@@ -25,7 +25,10 @@ if [ "$HERDR_ENV" = "1" ]; then
 fi
 
 export GPG_TTY="$TTY"
-gpg-connect-agent updatestartuptty /bye >/dev/null 2>&1
+# Tell the running agent which terminal to use for SSH passphrase prompts.
+# systemd's gpg-agent.socket starts the agent on demand; --no-autostart because
+# in abox that socket is hidden, and every boxed zsh left its own agent behind.
+gpg-connect-agent --no-autostart updatestartuptty /bye >/dev/null 2>&1
 
 # Enable Powerlevel10k instant prompt. Should stay close to the top of ~/.zshrc.
 # Initialization code that may require console input (password prompts, [y/n]
