@@ -34,6 +34,8 @@ For screenshots and page checks use a headless browser: `agent-browser` where te
 
 ## Text in the UI
 
+Before you change a screen, read `~/.agents/skills/ui-preferences/SKILL.md` where it exists: the human's preferences for every app. The app's design file and the Brief win where they say otherwise.
+
 Put no explanations on the screen: no sentence on how a control works, how to read a chart, where data comes from or why some is missing, and no subtitle that describes an entry or section. Labels, values, a short legend, errors, warnings before a destructive action and a one-line empty state are fine. Explanations go in your report, the docs or a code comment. If the Brief or the design has such a text, build it only where the Brief asks for that text explicitly; otherwise leave it out and say so in your report.
 
 ## Scope

@@ -159,6 +159,14 @@ done
 # themselves; Claude reads ~/.claude/skills, so each skill gets a folder link
 # there (an existing entry of the same name wins); Hermes gets the folder as
 # an external skills dir.
+# Private skills Thomas shares between machines are in their own repo,
+# cloned to ~/projects/agent-skills; each is linked in as a folder.
+for d in "$HOME"/projects/agent-skills/skills/*/; do
+    [ -f "$d/SKILL.md" ] || continue
+    l="$HOME/.agents/skills/$(basename "$d")"
+    [ -e "$l" ] || [ -L "$l" ] || { ln -s "${d%/}" "$l" && echo "linked private skill ${l##*/}"; }
+done
+[ -d "$HOME/projects/agent-skills" ] || warn "no ~/projects/agent-skills (private repo cornicat/agent-skills): clone it for the ui-preferences skill"
 mkdir -p "$HOME/.claude/skills"
 for d in "$HOME"/.agents/skills/*/; do
     [ -f "$d/SKILL.md" ] || continue

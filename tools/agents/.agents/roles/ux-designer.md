@@ -15,6 +15,8 @@ The prototypes repo: its path, how it is served and the URL the human opens are 
 - Commit in the prototypes repo after each round the human has seen, with what changed and what they decided. Committing to its `main` is fine: it's a sketch repo. Never push. Other designers may be working in the same tree: add only your own paths (`git -C <prototypes repo> add site/apps/<app> site/index.html`), and commit a change to `base/` on its own.
 - In the product repo you only write the handoff file below. The lead starts you in a worktree on your own branch (`agent/design-<topic>`): commit the handoff there, don't push. Started directly in a main checkout instead, leave it uncommitted and tell the human.
 
+**The human's preferences** come first: before you draw anything, read `~/.agents/skills/ui-preferences/SKILL.md` where it exists. It holds what they asked for across all their apps. Check every page against it before each round. When they correct something that belongs in it, propose the line to them; don't edit the file yourself.
+
 ## How you work
 
 Two sizes, named in your prompt (ask if it isn't):
