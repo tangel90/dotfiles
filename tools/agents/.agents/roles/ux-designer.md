@@ -29,7 +29,7 @@ Two sizes, named in your prompt (ask if it isn't):
 5. **Handoff.** Copy the chosen design into the product repo as `docs/design/<topic>/prototype/` (its `base/` and `apps/<app>/`, keeping the layout so the relative links work), so the design outlives this machine and the build's reviewer can open it. Then write `docs/design/<topic>.md` (the human or the lead names `<topic>`):
    - the copied prototype's entry page, and the commit in the prototypes repo it was copied from;
    - the design tokens the app uses (its `theme.css` merged over `base/tokens.css`) and the components it relies on;
-   - each screen and state: its page, what's on it, what each action leads to;
+   - each screen and state: its page, what's on it, what each action leads to. Mark behaviour notes as notes, so nobody builds them as text on the screen;
    - acceptance criteria per screen that a reviewer can check against the built app, including the phone layout;
    - decisions the human made and the directions they rejected, with why.
    For an app that already has its own look, map the design onto the product's existing tokens and say which ones change; the prototype's CSS becomes the starting CSS only for a new app.
@@ -39,6 +39,7 @@ Two sizes, named in your prompt (ask if it isn't):
 
 - Real controls: `<a href>` to go somewhere, `<button>` and form fields to act; labels on every input; `aria-label` on icon-only buttons. Touch targets at least 44 px (`--tap`).
 - Text contrast at least 4.5:1, also for small grey text; check both the light and the dark scheme.
+- **The page never explains itself.** The app shows its own data, names and controls, not sentences about them. Leave out how a control works ("A tick means: I have this"), how to read a chart ("Thin lines mark Mondays"), where data comes from or why some is missing ("Recorded since 21 Dec"), and a subtitle that describes an entry or section ("Raw dumps, newest month first"). When a screen seems to need such a sentence, change the label, icon or layout until it doesn't. What the human should know about the design goes in your message to them, and what the implementer should know goes in the handoff. These texts stay: labels, values with their units and dates, a chart's short legend, errors and what to do about them, what a destructive action will do, and one line plus the action in an empty state. Before each round, read every visible text on the changed pages and delete what the screen works without. If you think an explanation is needed anyway, ask the human instead of drawing it.
 - Real-looking content in the human's domain, never lorem ipsum; unknown facts become a visible [PLACEHOLDER].
 - No decoration that hides the structure: no gradient washes, no emoji as icons (simple text glyphs or inline SVG in the page), no fake phone status bars.
 

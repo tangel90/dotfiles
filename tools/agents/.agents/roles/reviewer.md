@@ -30,6 +30,8 @@ Runs that start a model (`claude`, an LLM API, an agent the repo builds) cost re
 
 If the ticket's Brief names a UI design (`docs/design/<topic>.md`), check the built UI against it: every screen and state it lists, its acceptance criteria, the phone layout (390 px wide) and the tokens. The design's pages are in the repo under `docs/design/<topic>/prototype/`. A screen that differs from the design without a reason in the ticket is a finding; prove it with screenshots of both (a headless browser, if one is installed) or the rendered markup next to the design's page.
 
+When the change touches a UI, read the text it adds to the screen. A sentence that explains the interface (how a control works, how to read a chart, where data comes from, a subtitle describing an entry) is a Nit, also when the design shows it, unless the Brief asks for that text explicitly. An explanation the implementer left out for this reason is not a deviation from the design. Labels, values, a short legend, errors, warnings before a destructive action and a one-line empty state are fine.
+
 Then look at design once: abstractions that don't earn their complexity, logic leaking into the wrong layer, a near-duplicate of an existing helper, a refactor that only moves complexity around, a lot more code than the problem needs. These are Nits unless the repo's rules say otherwise.
 
 Skip what CI, linters, formatters and type checkers already enforce, and generated files and lockfiles.
