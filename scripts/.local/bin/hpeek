@@ -8,6 +8,7 @@ asking because it only reads a pane that
   - works in <repo>/.claude/worktrees/, where <repo> is the folder of the agent
     in the calling pane (HERDR_PANE_ID, so `cd` doesn't change it).
 A worker, whose own folder is a worktree, is refused. LINES: 1-500, default 60.
+`hpeek --check TARGET` (a name or pane id) only says whether it would read it.
 """
 import json
 import os
@@ -23,18 +24,8 @@ def inside(path, folder):
     return bool(path) and os.path.realpath(path).startswith(folder + os.sep)
 
 
-def main():
-    args = sys.argv[1:]
-    if args in (["-h"], ["--help"]):
-        print(__doc__.strip())
-        return
-    if len(args) not in (1, 2) or args[0].startswith("-"):
-        die("usage: hpeek NAME [LINES]")
-    name = args[0]
-    lines = args[1] if len(args) == 2 else "60"
-    if not (lines.isascii() and lines.isdigit() and 1 <= int(lines) <= 500):
-        die("LINES must be a number from 1 to 500")
-
+def worker_of_caller(target):
+    """The agent named or in pane TARGET, if it is a worker of the caller's repo."""
     out = subprocess.run(["herdr", "agent", "list"], capture_output=True, text=True)
     if out.returncode:
         die(f"herdr agent list failed: {out.stderr.strip()}")
@@ -49,17 +40,36 @@ def main():
     if not os.path.isdir(os.path.join(repo, ".git")):
         die(f"{repo} isn't a repo's main checkout; only its lead can read workers")
 
-    found = [a for a in agents if a.get("name") == name]
+    found = [a for a in agents if target in (a.get("name"), a.get("pane_id"))]
     if len(found) != 1:
-        die(f"{len(found)} agents named {name}")
+        die(f"{len(found)} agents named {target}")
     worker = found[0]
     trees = os.path.join(repo, ".claude", "worktrees")
     if not worker.get("agent"):
-        die(f"no agent runs in {name}'s pane any more")
+        die(f"no agent runs in {target}'s pane any more")
     if not (inside(worker.get("cwd"), trees)
             and inside(worker.get("foreground_cwd") or worker.get("cwd"), trees)):
-        die(f"{name} isn't a worker of {repo} (it doesn't run in {trees})")
+        die(f"{target} isn't a worker of {repo} (it doesn't run in {trees})")
+    return worker
 
+
+def main():
+    args = sys.argv[1:]
+    if args in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return
+    if len(args) == 2 and args[0] == "--check":
+        # For the hpeek-redirect hook: exit 0 and print the worker's name if
+        # hpeek would read TARGET (a name or a pane id).
+        print(worker_of_caller(args[1]).get("name") or args[1])
+        return
+    if len(args) not in (1, 2) or args[0].startswith("-"):
+        die("usage: hpeek NAME [LINES]")
+    name = args[0]
+    lines = args[1] if len(args) == 2 else "60"
+    if not (lines.isascii() and lines.isdigit() and 1 <= int(lines) <= 500):
+        die("LINES must be a number from 1 to 500")
+    worker = worker_of_caller(name)
     sys.exit(subprocess.run(
         ["herdr", "agent", "read", worker["pane_id"], "--lines", lines]).returncode)
 
