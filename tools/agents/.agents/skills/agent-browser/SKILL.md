@@ -22,9 +22,14 @@ agent-browser skills get core
 
 Rules:
 
-- Close everything you opened before you report or end a round:
-  `agent-browser close --all`. A browser left running slows every pane on the
-  machine.
+- Use a session of your own, named after you (your herdr agent name, or the
+  ticket): pass `--session <name>` to every command. Without it you share the
+  session `default` with every other agent on the machine, and a page one opens
+  replaces the other's.
+- Close your session before you report or end a round:
+  `agent-browser --session <name> close`. A browser left running slows every
+  pane on the machine. Never `close --all`: it closes the other agents'
+  browsers in the middle of their checks.
 - Never run `terminal-browser open`: it splits the human's pane and keeps
   rendering. Only when the human explicitly asks to see a page in their
   terminal, and then `terminal-browser shutdown` when they're done.

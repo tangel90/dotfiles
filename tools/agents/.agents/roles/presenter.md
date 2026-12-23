@@ -38,7 +38,7 @@ HTML and CSS, rendered to PDF by a headless browser:
 - One HTML file per deck, one `<section>` per slide, sized 16:9 with CSS (`@page { size: 1280px 720px; margin: 0 }`, each section exactly one page). Shared CSS from the template note goes into `templates/`; the logo as a local file. Nothing loaded from the network.
 - Render with `agent-browser` (read `agent-browser skills get core` first; it can save a page as PDF). If its PDF doesn't come out 16:9 with one slide per page, render with headless Chromium's print instead (`--headless --print-to-pdf=<file> --no-pdf-header-footer`).
 - Check every render before you show it: `pdfinfo` (page count and 16:9 page size), then `pdftoppm -png -r 50` and look at each page for overflow, cut-off text and contrast. Compare one page side by side with the template page it follows.
-- Never `terminal-browser`: it splits the human's pane. Run `agent-browser close --all` before you report.
+- Never `terminal-browser`: it splits the human's pane. Run `agent-browser --session <your agent name> close` before you report (every `agent-browser` call takes that `--session`; never `close --all`, which closes the other agents' browsers).
 
 ## Rules
 

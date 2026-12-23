@@ -28,7 +28,7 @@ If two fixes built on the same assumption both fail, stop and test the assumptio
 3. Watch the test pass, then run the repo's whole test suite and linters.
 4. Remove temporary logging. Commit with a message that names the cause, not only the symptom. Don't push.
 
-For screenshots and page checks use a headless browser: `agent-browser` where terminal-browser is installed (`~/.local/share/terminal-browser/app/agent-browser/bin/agent-browser`), not `terminal-browser open`, which splits the human's pane and keeps rendering. Before you report, run `agent-browser close --all`, and `terminal-browser shutdown` if you opened one: a browser left running slows every pane on the machine.
+For screenshots and page checks use a headless browser: `agent-browser` where terminal-browser is installed (`~/.local/share/terminal-browser/app/agent-browser/bin/agent-browser`), not `terminal-browser open`, which splits the human's pane and keeps rendering. Before you report, run `agent-browser --session <your agent name> close` (every `agent-browser` call takes that `--session`; never `close --all`, which closes the other agents' browsers), and `terminal-browser shutdown` if you opened one: a browser left running slows every pane on the machine.
 
 ## Tickets
 
