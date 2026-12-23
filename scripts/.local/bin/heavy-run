@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""heavy-run: run a heavy test command alone on this machine, at low priority.
+
+    heavy-run [--wait MINUTES] [--] COMMAND [ARGS...]
+
+Every repo wraps its heavy tests in this command. All of them take the same
+lock, ~/.cache/heavy-run.lock (abox makes ~/.cache writable, so boxed agents
+share it), so one heavy run works at a time and the others queue. A waiting
+run says on stderr who holds the lock. After --wait minutes (default
+$HEAVY_RUN_WAIT, else 120) it gives up with exit status 75 and has run
+nothing. Otherwise the exit status is the command's, 128+N if signal N
+killed it.
+
+- The lock is flock(2) on a descriptor only this process has, so the kernel
+  frees it when this process ends, however it ends: no stale lock to clean
+  up. The command does not inherit it, so a daemon it leaves behind (a
+  browser, say) can't keep everyone else waiting.
+- If this process is killed outright, the command gets SIGTERM. What the
+  command had started itself may go on for a while without the lock.
+- The command runs with nice 10 and idle I/O priority. dockerd starts
+  containers, not the command, so they don't inherit that: give them
+  `--cgroup-parent user.slice --cpu-shares 50` (homelab README, Heavy tests).
+- A heavy-run inside a heavy-run just runs its command (HEAVY_RUN_HELD).
+- Boxed agents can write the lock file, so its content is untrusted: a
+  symlink or anything but a regular file is refused, and control characters
+  are replaced before it is shown.
+
+HEAVY_RUN_LOCK names another lock file; only the test uses it.
+"""
+
+import argparse
+import ctypes
+import fcntl
+import os
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import threading
+import time
+
+NICE = 10
+TICK = 2  # seconds between looks at who holds the lock
+REMIND = 300  # seconds between repeats of the waiting line
+EX_TEMPFAIL = 75
+PR_SET_PDEATHSIG = 1
+
+
+def say(text):
+    print(f"heavy-run: {text}", file=sys.stderr, flush=True)
+
+
+def git(*args):
+    try:
+        r = subprocess.run(["git", "rev-parse", "--path-format=absolute", *args],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def describe():
+    """Who we are, for the runs that wait for us."""
+    top = git("--show-toplevel") or os.getcwd()
+    common = git("--git-common-dir")
+    repo = os.path.basename(os.path.dirname(common) if common else top)
+    return f"{repo} (worktree {top}, pid {os.getpid()}"
+
+
+def open_lock(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    # NOFOLLOW and the regular-file check: see the docstring. NONBLOCK, so
+    # opening a FIFO can't hang.
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        raise OSError("not a regular file")
+    return fd
+
+
+def holder(fd):
+    text = os.pread(fd, 1000, 0).decode("utf-8", "replace").strip()
+    return "".join(c if c.isprintable() else " " for c in text) or "an unnamed run"
+
+
+def take(fd, minutes):
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        pass
+    # A blocking flock in a thread keeps our place in the kernel's queue;
+    # polling would let a later run overtake us.
+    got = threading.Event()
+
+    def block():
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        got.set()
+
+    threading.Thread(target=block, daemon=True).start()
+    start = time.monotonic()
+    deadline = start + minutes * 60
+    shown, shown_at = None, 0
+    while True:
+        now = time.monotonic()
+        # A moment first, so the holder has written its name.
+        if got.wait(min(TICK if shown else 0.3, max(0, deadline - now))):
+            say(f"got the lock after {(time.monotonic() - start) / 60:.1f} min")
+            return True
+        who, now = holder(fd), time.monotonic()
+        if now >= deadline:
+            say(f"gave up after {minutes:g} min, the command did NOT run. "
+                f"The lock {LOCK} is still held by {who}. "
+                "Try again later, or wait longer with --wait MINUTES or HEAVY_RUN_WAIT.")
+            return False
+        if who != shown or now - shown_at >= REMIND:
+            say(f"waiting for {who}; {(now - start) / 60:.0f} of at most {minutes:g} min")
+            shown, shown_at = who, now
+
+
+def lower_priority():
+    os.nice(max(0, NICE - os.nice(0)))
+    if shutil.which("ionice"):
+        subprocess.run(["ionice", "-c3", "-p", str(os.getpid())], check=False)
+
+
+def run(command):
+    me = os.getpid()
+    libc = ctypes.CDLL(None, use_errno=True)
+
+    def child_setup():
+        libc.prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+        if os.getppid() != me:  # we died before the prctl
+            os._exit(1)
+
+    child = None
+    pending = []
+
+    def forward(signum, _frame):
+        if child is None:
+            pending.append(signum)
+        else:
+            child.send_signal(signum)
+
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, forward)
+    # Ctrl-C reaches the command from the terminal itself; we wait for it to
+    # end. A handler, not SIG_IGN, which the command would inherit.
+    signal.signal(signal.SIGINT, lambda *_: None)
+    try:
+        child = subprocess.Popen(command, preexec_fn=child_setup,
+                                 env={**os.environ, "HEAVY_RUN_HELD": "1"})
+    except OSError as e:
+        say(f"can't run {command[0]}: {e.strerror}")
+        return 127 if isinstance(e, FileNotFoundError) else 126
+    for s in pending:
+        child.send_signal(s)
+    status = child.wait()
+    return 128 - status if status < 0 else status
+
+
+def minutes_arg(text):
+    value = float(text)
+    if not 0 <= value < 1e6:
+        raise ValueError(text)
+    return value
+
+
+def main():
+    p = argparse.ArgumentParser(prog="heavy-run", description="Run a heavy test command "
+                                "alone on this machine, at low priority.")
+    p.add_argument("--wait", type=minutes_arg, metavar="MINUTES",
+                   default=os.environ.get("HEAVY_RUN_WAIT") or "120",
+                   help="give up after this long in the queue (default: $HEAVY_RUN_WAIT, else 120)")
+    p.add_argument("command", nargs=argparse.REMAINDER)
+    args = p.parse_args()
+    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not command:
+        p.error("no command given")
+    if os.environ.get("HEAVY_RUN_HELD"):
+        try:
+            os.execvp(command[0], command)
+        except OSError as e:
+            say(f"can't run {command[0]}: {e.strerror}")
+            return 127 if isinstance(e, FileNotFoundError) else 126
+    try:
+        fd = open_lock(LOCK)
+    except OSError as e:
+        say(f"can't open the lock {LOCK}: {e.strerror or e}. The command did NOT run.")
+        return EX_TEMPFAIL
+    me = describe()
+    if not take(fd, args.wait):
+        return EX_TEMPFAIL
+    me += time.strftime(", since %Y-%m-%d %H:%M:%S)")
+    os.ftruncate(fd, 0)
+    os.pwrite(fd, me.encode("utf-8", "replace"), 0)
+    lower_priority()
+    try:
+        return run(command)
+    finally:
+        os.ftruncate(fd, 0)
+
+
+LOCK = os.environ.get("HEAVY_RUN_LOCK") or os.path.expanduser("~/.cache/heavy-run.lock")
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:  # Ctrl-C while waiting
+        sys.exit(130)
