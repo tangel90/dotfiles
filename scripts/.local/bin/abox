@@ -29,7 +29,7 @@
 #   command without a profile (`abox bash`) gets the shared box only, with
 #   all agents' state hidden.
 #
-#     opencode  ~/.local/share/opencode, ~/.local/state/opencode; herdr relay
+#     opencode  ~/.local/share/opencode (snapshot/ and repos/ a throwaway layer), ~/.local/state/opencode; herdr relay
 #     pi        ~/.pi/agent/sessions; the rest of ~/.pi/agent a throwaway layer; herdr relay
 #     codex     ~/.codex (its ChatGPT login, sessions, the role profiles); herdr relay
 #     hermes    ~/.hermes; refuses to start next to an unboxed Hermes daemon
@@ -226,6 +226,18 @@ case $agent in
     opencode)
         rw "$HOME/.local/share/opencode"
         rw "$HOME/.local/state/opencode"
+        # snapshot/ and repos/ hold Git folders OpenCode runs git in, and a
+        # Git config can name a command to run (core.fsmonitor): one planted
+        # in a box would run in the unboxed hoc lead (homelab H-81). So the
+        # box writes them only into a throwaway layer, like pi's ~/.pi/agent;
+        # undoing an edit works until the box ends, not after a resume.
+        if ! bwrap --help 2>&1 | grep -q -- --tmp-overlay; then
+            echo "abox: this bwrap has no --tmp-overlay, so OpenCode can't run boxed safely (homelab H-81)" >&2; exit 1
+        fi
+        for d in "$HOME/.local/share/opencode/snapshot" "$HOME/.local/share/opencode/repos"; do
+            mkdir -p "$d"
+            args+=(--overlay-src "$d" --tmp-overlay "$d")
+        done
         want_relay=1 ;;
     pi)
         # The unboxed hpi lead loads ~/.pi/agent (extensions run in its
