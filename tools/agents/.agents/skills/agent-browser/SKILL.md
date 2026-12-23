@@ -26,8 +26,7 @@ Rules:
   ticket): pass `--session <name>` to every command. Without it you share the
   session `default` with every other agent on the machine, and a page one opens
   replaces the other's. Panes started by `ha` or `lead start` preset it
-  (`AGENT_BROWSER_SESSION`), but not after a herdr restart: pass the flag all
-  the same.
+  (`AGENT_BROWSER_SESSION`); pass the flag all the same.
 - Close your session before you report or end a round:
   `agent-browser --session <name> close`. A browser left running slows every
   pane on the machine. Never `close --all`: it closes the other agents'

@@ -178,14 +178,22 @@ eval "$(zoxide init zsh --cmd cd)"
 # No direnv in agent panes: .envrc files read secrets with pass (iac's
 # Snowflake admin passphrase, ops' webservice login), which would land in
 # every agent's environment, and pinentry would block an unwatched pane
-# (2026-11-20). ha marks the panes it creates with HERDR_AGENT_PANE=1; herdr
-# restores a pane's agent name after a restart but not its env, so a pane
-# with an agent name counts too. Claude's own shells (CLAUDECODE) as well.
+# (2026-11-20). ha marks the panes it creates with HERDR_AGENT_PANE=1. After a
+# restart herdr restores a pane without that env, so a pane herdr knows an
+# agent for counts too: `herdr pane get` has `agent` before the agent is
+# resumed (it has no agent_name, which an earlier version of this check read,
+# so it never matched). Claude's own shells (CLAUDECODE) as well.
 _agent_shell() {
     [[ -n ${HERDR_AGENT_PANE:-} || -n ${CLAUDECODE:-} ]] && return 0
     [[ ${HERDR_ENV:-} == 1 && -n ${HERDR_PANE_ID:-} ]] || return 1
-    [[ -n $(herdr pane get "$HERDR_PANE_ID" 2>/dev/null | jq -r '.result.pane.agent_name // empty' 2>/dev/null) ]] || return 1
+    local pane label
+    pane=$(herdr pane get "$HERDR_PANE_ID" 2>/dev/null) || return 1
+    [[ -n $(jq -r '.result.pane | .agent // .agent_session.agent // empty' <<<"$pane" 2>/dev/null) ]] || return 1
     export HERDR_AGENT_PANE=1
+    # The browser session ha presets; ha labels the pane with the agent's name.
+    label=$(jq -r '.result.pane.label // empty' <<<"$pane")
+    [[ $label =~ '^[a-z][a-z0-9_-]{0,31}$' ]] && export AGENT_BROWSER_SESSION=$label
+    return 0
 }
 if ! _agent_shell; then
 eval "$(direnv hook zsh)"
