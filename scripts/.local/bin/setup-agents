@@ -88,6 +88,16 @@ if have codex; then
     mkdir -p -m 700 "$HOME/.codex-lead"
     CODEX_HOME=$HOME/.codex-lead herdr integration install codex >/dev/null
     [ -f "$HOME/.codex-lead/auth.json" ] || echo "Codex lead: log in once with CODEX_HOME=~/.codex-lead codex login --device-auth"
+    # A new release makes Codex ask "Update now?" at every start, which holds a
+    # worker started by `lead start` until someone answers. Update by hand:
+    # npm install -g @openai/codex. A top-level key, so it goes first.
+    for h in "$HOME/.codex" "$HOME/.codex-lead"; do
+        c=$h/config.toml
+        grep -q '^check_for_update_on_startup' "$c" 2>/dev/null && continue
+        rest=$(cat "$c" 2>/dev/null || true)
+        printf 'check_for_update_on_startup = false\n%s\n' "$rest" >"$c"
+        echo "Codex in ${h##*/} no longer asks to update at start"
+    done
 fi
 
 say "herdr integration"
