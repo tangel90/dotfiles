@@ -106,9 +106,17 @@ alias lg=gpg-unlock-lazygit
 alias lt="eza --tree --level=2"
 alias ll="eza --long --header --sort=type --icons --no-permissions --no-user"
 alias la="eza --long --header --all --sort=type --icons --no-permissions --no-user" 
-# Google throttles translate-shell by IP ("Rate limiting"); bing has no such
-# limit here. Override per call with `trans -e google ...` when needed.
-alias trans="trans -e bing"
+# translate-shell: Google first, Bing when Google fails. Google throttles by
+# IP at times ("Rate limiting"), and since 2026-12 Bing answers 403, so no
+# single engine works always. An explicit `-e ENGINE` runs only that one.
+unalias trans 2>/dev/null
+trans() {
+    if (( ${@[(I)-e]} || ${@[(I)-engine]} || ${@[(I)-e=*]} || ${@[(I)-engine=*]} )); then
+        command trans "$@"
+    else
+        command trans -e google "$@" || { print -u2 "trans: google failed, trying bing"; command trans -e bing "$@"; }
+    fi
+}
 alias cat="bat"
 alias vim="nvim"
 alias vimdev='NVIM_APPNAME=nvim-dev nvim'
