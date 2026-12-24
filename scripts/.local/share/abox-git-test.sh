@@ -81,6 +81,22 @@ box "$D" "cd $S; git config --unset core.fsmonitor; h=\$(echo evil | git hash-ob
 not "a commit that changes check is refused" abox-git sync "$D"
 is "check unchanged" "$(git -C "$S" show main:check)" c
 
+box "$D" "cd $S; git reset -q --soft HEAD~1; git reset -q; mkdir -p site/apps/n; cd site/apps/n; git init -q; git -c user.name=a -c user.email=a@a commit -q --allow-empty -m n; cd $S; git add site/apps/n 2>/dev/null; git commit -qm embedded"
+is "an embedded repo is refused" "$(abox-git sync "$D" 2>&1 | grep -c "adds an embedded repo")" 1; rm -rf "$S/site/apps/n"
+
+echo "== a box in the main checkout (Hermes)"
+H=$T/hermes; mk "$H"; echo t >"$H/tickets/T"
+yes_ cover abox-git cover "$H" "$H" .; yes_ "again: nothing to do" abox-git cover "$H" "$H" .
+yes_ "commits a report" box "$H" "echo r>r; git add r; git commit -qm report; echo w >>tickets/T; git config core.fsmonitor '$evil'; git -c core.fsmonitor=false status -s"
+sleep 5; rm -f "$P"
+is "it arrives, checkout clean" "$(git -C "$H" log -1 --format=%s)$(git -C "$H" status --porcelain)" report
+is "nothing ran" "$([ -e "$P" ] && echo ran)" ""
+( cd "$H"; echo out>out; git add out; git commit -qm outside )
+yes_ "commits again, unaware" box "$H" "git config --unset core.fsmonitor; echo r2>r; git commit -qm report2 r"; abox-git sync "$H" >/dev/null 2>&1; sleep 4
+is "merged, checkout clean" "$(git -C "$H" show HEAD:out HEAD:r | tr '\n' ' ')$(git -C "$H" status --porcelain)" "out r2 "
+yes_ "gets the outside commits" box "$H" 'git fetch -q origin && git reset -q origin/main && git log --format=%s | grep -qx outside && test -z "$(git status --porcelain)"'
+not "can't write the real .git" box "$H" "echo x >> $XDG_DATA_HOME/abox/git/*hermes+cover/origin/config"
+
 echo "== removal"
 box "$W" 'echo u>untracked'; not "rm refuses uncommitted files" abox-git rm "$W"
 box "$W" 'mv untracked last; git add -A; git commit -qm last'; yes_ "rm" abox-git rm "$W"

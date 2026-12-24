@@ -10,7 +10,8 @@
 #
 #   The shared box, the same for every agent: the whole system read-only;
 #   writable only the project (a worker's clone and its own Git data, see
-#   abox-git; in any other git repo the worktree and
+#   abox-git, which can also cover a main checkout's .git, as for Hermes; in
+#   any other git repo the worktree and
 #   the repo's git dir, config and hooks included, so git outside runs what a
 #   box plants there), the main checkout's tickets/ for a worker's report,
 #   folders the host granted it in ~/.config/abox/rw (`lead start --also`),
@@ -75,7 +76,7 @@ clone() {   # DIR: DIR, its stores and, for the box's own one, the repo's ticket
     rw "$1"
     while IFS=$'\t' read -r how from to repo; do
         args+=("$how" "$from" "$to")
-        [ "$1" = "$top" ] && [ -n "$repo" ] && [ -d "$repo/tickets" ] && rw "$repo/tickets"
+        if [ "$1" = "$top" ] && [ -n "$repo" ] && [ -d "$repo/tickets" ]; then rw "$repo/tickets"; fi
     done < <("$abox_git" mounts "$1")
     clones+=("$1")
 }
@@ -95,9 +96,13 @@ if top=$("$abox_git" path); then
 elif top=$(git rev-parse --show-toplevel 2>/dev/null); then
     common=$(cd "$(git rev-parse --git-common-dir)" && pwd)
     main=$(dirname "$common")
-    rw "$top"
-    rw "$common"
-    [ -d "$main/tickets" ] && rw "$main/tickets"
+    if [ "$common" = "$top/.git" ] && [ -n "$("$abox_git" mounts "$top")" ]; then
+        clone "$top"   # Git data of its own over the main checkout's (Hermes)
+    else
+        rw "$top"
+        rw "$common"
+        [ -d "$main/tickets" ] && rw "$main/tickets"
+    fi
 else
     top=$(pwd -P)
     case "$(cd "$HOME" && pwd -P)/" in

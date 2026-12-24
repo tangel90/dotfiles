@@ -25,7 +25,13 @@ seconds, so in the main checkout agent/TOPIC moves as it did with a worktree.
                                         commits in the shared folder SUBDIR of
                                         REPO (the Codex designer). Only commits
                                         inside SUBDIR come back, onto the
-                                        branch REPO has checked out.
+                                        branch REPO has checked out. With DIR
+                                        = REPO and SUBDIR = . a box may work
+                                        in the main checkout itself (Hermes,
+                                        homelab H-125). REPO's own commits are
+                                        in the box as origin: git fetch, then
+                                        git reset origin/BRANCH, which leaves
+                                        the shared files alone.
     abox-git sync DIR [--quiet]         fetch DIR's new commits now
     abox-git rm DIR [--force] [--dry-run]
                                         sync, then remove the folder and its
@@ -178,6 +184,9 @@ def cmd_cover(repo, d, subdir):
         setup_store(repo, store / "tmp/.git")
         (store / "tmp/.git").rename(store / "git")
         (store / "tmp").rmdir()
+        # The repo's real .git is mounted here, read-only, to fetch from.
+        (store / "origin").mkdir()
+        git("--git-dir", store / "git", "config", "remote.origin.url", store / "origin", cwd=repo)
         write_meta(store, dict(dir=str(d), repo=str(repo), mount=str(repo / ".git"), branch=branch, subdir=subdir,
                                synced=git("rev-parse", "HEAD", cwd=repo)))
     except BaseException:
@@ -232,9 +241,14 @@ def land(repo, src, ref, new, subdir):
     # Every commit, not only the sum: checks and hooks outside SUBDIR run
     # outside the box.
     for c in git("rev-list", new, f"^{head}", cwd=repo).split():
-        for p in git("diff-tree", "-r", "-m", "--root", "--no-commit-id", "--name-only", "-z", c, cwd=repo).split("\0"):
-            if p and not p.startswith(subdir + "/"):
+        raw = git("diff-tree", "-r", "-m", "--root", "--no-commit-id", "--raw", "--no-renames", "-z", c, cwd=repo).split("\0")
+        for info, p in zip(raw[::2], raw[1::2]):
+            if subdir != "." and not p.startswith(subdir + "/"):
                 raise Failed(f"commit {c[:9]} changes {p}, outside {subdir}/; not taken into {repo}")
+            # `git status` in the repo would run git inside an embedded repo,
+            # with the config the box gave it.
+            if info.split()[1] == "160000" or os.path.basename(p) == ".gitmodules":
+                raise Failed(f"commit {c[:9]} adds an embedded repo or .gitmodules ({p}); not taken into {repo}")
     if git("merge-base", "--is-ancestor", head, new, cwd=repo, check=False).returncode == 0:
         tip = new
     else:
@@ -242,7 +256,7 @@ def land(repo, src, ref, new, subdir):
         if r.returncode:
             raise Failed(f"the box's commits conflict with {repo}'s; merge {new[:9]} there by hand")
         tip = git("commit-tree", r.stdout.split()[0], "-p", head, "-p", new, "-m",
-                  f"Merge a boxed designer's commits in {subdir}/", cwd=repo)
+                  "Merge commits made in a box" + ("" if subdir == "." else f" in {subdir}/"), cwd=repo)
     paths = [p for p in git("diff", "--name-only", "--no-renames", "-z", head, tip, cwd=repo).split("\0") if p]
     git("update-ref", "-m", "abox-git: sync", ref, tip, head, cwd=repo)
     for i in range(0, len(paths), 200):
@@ -250,8 +264,8 @@ def land(repo, src, ref, new, subdir):
 
 
 def cmd_sync(d, quiet=False):
-    d = find(d)
-    if not d:
+    d = find(d) or Path(d).resolve()
+    if not stores(d):
         raise Failed("no clone there")
     for store, meta in stores(d):
         if sync_store(store) and not quiet:
@@ -312,14 +326,15 @@ def main(a):
     match a:
         case ["new", repo, d, "--detach", ref]: cmd_new(repo, d, None, ref)
         case ["new", repo, d, branch]: cmd_new(repo, d, branch)
-        case ["cover", repo, d, subdir]: cmd_cover(repo, d, subdir.strip("/"))
+        case ["cover", repo, d, subdir]: cmd_cover(repo, d, subdir.strip("/") or ".")
         case ["sync", d]: cmd_sync(d, "--quiet" in flags)
         case ["rm", d]: cmd_rm(d, "--force" in flags, "--dry-run" in flags)
         case ["watch", pid, *dirs]: cmd_watch(int(pid), dirs)
         case ["mounts", d]:
             for store, meta in stores(Path(d)):
                 if meta["subdir"]:
-                    print(f"--bind\t{store / 'git'}\t{meta['mount']}\t")
+                    print(f"--ro-bind\t{meta['mount']}\t{store / 'origin'}\t")
+                    print(f"--bind\t{store / 'git'}\t{meta['mount']}\t{meta['repo'] if meta['repo'] == meta['dir'] else ''}")
                 else:
                     print(f"--bind\t{store / 'git'}\t{store / 'git'}\t")
                     print(f"--ro-bind\t{store / 'link'}\t{meta['mount']}\t{meta['repo']}")

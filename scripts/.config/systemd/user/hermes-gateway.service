@@ -14,6 +14,9 @@ WorkingDirectory=%h/projects/hermes
 # --replace takes over from a gateway a client started (same box folder);
 # --external-supervisor makes in-chat restarts and updates exit back to
 # systemd instead of spawning a detached gateway outside this unit.
+# Git data of its own in the box, so nothing it writes to .git runs in a git
+# command outside (homelab H-125). Does nothing when it exists already.
+ExecStartPre=%h/.local/bin/abox-git cover %h/projects/hermes %h/projects/hermes .
 ExecStart=%h/.local/bin/abox hermes gateway run --replace --external-supervisor --quiet
 # systemd's SIGTERM reaches abox's bwrap, which exits and takes the gateway
 # down with SIGKILL (--die-with-parent): Hermes logged "exited UNCLEANLY" and
