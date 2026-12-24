@@ -1,0 +1,21 @@
+#!/bin/sh
+# hermes, hermes-acp, hermes-agent: always in the sandbox. Hermes loads its
+# settings and plugins from ~/.hermes, which its box writes, so a start
+# outside the box would run whatever a box left there (homelab H-126).
+# These replace the launchers Hermes' installer put in ~/.local/bin.
+# Inside a box the program is read-only, and Hermes calling itself gets it
+# directly.
+program=$HOME/.hermes/hermes-agent
+name=$(basename "$0")
+if [ -w "$program" ]; then
+    case $name in
+        hermes) ;;
+        *) echo "$name: only starts inside Hermes' box; use hermes" >&2; exit 1 ;;
+    esac
+    [ "${1:-}" = update ] && { shift; exec hermes-update "$@"; }
+    exec abox hermes "$@"
+fi
+case $name in
+    hermes-agent) exec "$program/.hermes/bin/hermes" --run-module run_agent "$@" ;;
+    *) exec "$program/.hermes/bin/$name" "$@" ;;
+esac

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# abox [--dry-run] [--] AGENT [ARGS...]: run a coding agent (OpenCode, pi,
+# abox [--dry-run] [--update] [--] AGENT [ARGS...]: run a coding agent (OpenCode, pi,
 # Hermes, or any other command) in a bubblewrap sandbox, started in a git
 # worktree or in a plain project folder. `lead start` runs its workers as
 # `abox opencode ...` and `abox pi ...`; Hermes starts as `abox hermes`.
@@ -35,7 +35,10 @@
 #     opencode  ~/.local/share/opencode (snapshot/ and repos/ a throwaway layer), ~/.local/state/opencode; herdr relay
 #     pi        ~/.pi/agent/sessions; the rest of ~/.pi/agent a throwaway layer; herdr relay
 #     codex     ~/.codex (its ChatGPT login, sessions, the role profiles); herdr relay
-#     hermes    ~/.hermes; refuses to start next to an unboxed Hermes daemon
+#     hermes    ~/.hermes, its program in there read-only (homelab H-126); refuses to start next to an unboxed Hermes daemon
+#
+#   `abox --update hermes update ...` is the one box that can write Hermes'
+#   program, and it sees nothing else of ~/.hermes; hermes-update runs it.
 #
 # Workers report to their lead with `hmail send`, which only writes a file
 # in ~/.cache/hmail; hmail's daemon, outside, types it in. OpenCode's and
@@ -49,12 +52,22 @@
 
 set -euo pipefail
 
-dry=
+dry= update=
 [ "${1:-}" = --dry-run ] && { dry=1; shift; }
+[ "${1:-}" = --update ] && { update=1; shift; }
 [ "${1:-}" = -- ] && shift
 (( $# )) || { echo "usage: abox [--dry-run] [--] AGENT [ARGS...]" >&2; exit 2; }
 command -v bwrap >/dev/null || { echo "abox: bwrap is missing (pacman -S bubblewrap)" >&2; exit 1; }
 agent=$(basename "$1")
+hermes_program=$HOME/.hermes/hermes-agent
+if [ -n "$update" ]; then
+    [ "$agent" = hermes ] || { echo "abox: --update is only for hermes" >&2; exit 2; }
+    cd "$hermes_program"
+fi
+# The program itself, not the `hermes` on PATH, which starts abox.
+if [ "$agent" = hermes ] && [ -x "$hermes_program/.hermes/bin/hermes" ]; then
+    set -- "$hermes_program/.hermes/bin/hermes" "${@:2}"
+fi
 
 args=(--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --die-with-parent)
 rw() { [ -e "$1" ] || mkdir -p "$1"; args+=(--bind "$1" "$1"); }
@@ -139,11 +152,13 @@ if [ -f "$rw_conf" ]; then
         fi
     done < "$rw_conf"
 fi
-rw "$HOME/.cache"
+# An update gets empty ones: boxes write the real ones, and a package planted
+# in uv's or pnpm's cache would be installed into Hermes' program.
+if [ -n "$update" ]; then args+=(--tmpfs "$HOME/.cache"); else rw "$HOME/.cache"; fi
 # The scratch folder, the box's TMPDIR (the login's ~/.local/tmp is
 # read-only here; tests use it through os.tmpdir()).
 scratch=$HOME/.local/tmp/abox
-rw "$scratch"
+if [ -n "$update" ]; then args+=(--tmpfs "$scratch"); else rw "$scratch"; fi
 
 # /run/user and XDG_RUNTIME_DIR get empty private tmpfs mounts, not the real
 # folders: /run/user/<uid> holds the user bus (bus) and the user manager
@@ -292,8 +307,32 @@ case $agent in
         [ -d "$HOME/.codex" ] && rw "$HOME/.codex"
         want_relay=1 ;;
     hermes)
-        [ -d "$HOME/.hermes" ] && rw "$HOME/.hermes"
-        [ -z "$dry" ] && hermes_guard "$@" ;;
+        # Its program is in there too: the checkout, its own Python and Node
+        # (tools/) and its Python packages (installs/). Read-only, so a box
+        # can't change what the next Hermes runs (homelab H-126), itself
+        # included. Three folders in installs/ hold only bookkeeping that every
+        # start writes: empty lock files (locks/), which processes use an environment (leases/) and which
+        # version a profile's settings were migrated to (bootstrap/).
+        program=("$hermes_program" "$HOME/.hermes/tools" "$HOME/.hermes/installs")
+        if [ -n "$update" ]; then
+            # Only the program: plugins and settings, which boxes write, would
+            # run here with the right to change it. Hermes migrates the real
+            # settings itself at its next start.
+            pid=$(jq -r '.pid // empty' "$HOME/.hermes/gateway.pid" 2>/dev/null) || pid=
+            if [ -z "$dry" ] && [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] && tr '\0' ' ' <"/proc/$pid/cmdline" | grep -q 'gateway run'; then
+                echo "abox: Hermes is running (pid $pid); update it with hermes-update, which stops it first" >&2; exit 1
+            fi
+            args+=(--tmpfs "$HOME/.hermes")
+            for d in "${program[@]}"; do rw "$d"; done
+        elif [ -d "$HOME/.hermes" ]; then
+            rw "$HOME/.hermes"
+            for d in "${program[@]}"; do [ -d "$d" ] && args+=(--ro-bind "$d" "$d"); done
+            for d in "$HOME"/.hermes/installs/*/; do
+                [ -d "$d" ] || continue
+                rw "${d}locks"; rw "${d}leases"; rw "${d}bootstrap"
+            done
+        fi
+        [ -n "$dry$update" ] || hermes_guard "$@" ;;
 esac
 # Every other agent's state is hidden, not only read-only: it holds that
 # agent's provider key, its sessions and tokens such as Hermes' Discord bot
@@ -406,7 +445,7 @@ export HERDR_AGENT=${HERDR_AGENT:-$agent}
 # share a browser profile (it locks).
 export TMPDIR=$scratch
 export AGENT_BROWSER_PROFILE="$scratch/browser/$(basename "$top")"
-mkdir -p "$AGENT_BROWSER_PROFILE"
+[ -n "$update" ] || mkdir -p "$AGENT_BROWSER_PROFILE"
 # npm's cache (~/.npm) is read-only in the box, so `npm ci` failed with
 # EROFS; ~/.cache is writable. Separate from the host's ~/.npm, so a box
 # never writes the cache unboxed agents install from (npm also checks each

@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# hermes-update [--check | ARGS...]: update Hermes, whose normal box has its
+# program read-only (homelab H-126). Stops the gateway, runs `hermes update`
+# in a box that can write the program and sees nothing else of ~/.hermes
+# (`abox --update`), and starts the gateway again, also after a failed update.
+# Hermes migrates its settings and plugins itself at that start. Close open
+# Hermes windows first; it refuses while one runs. ARGS go to `hermes update`
+# (--channel, --branch ...).
+set -euo pipefail
+
+if [ "${1:-}" = --check ]; then cd "$HOME/projects/hermes"; exec abox hermes update --check; fi
+
+unit=hermes-gateway.service
+# Every process of a Hermes box keeps files of the program open or mapped, so
+# replacing it under a client would break that client.
+clients() {
+    local main p
+    main=$(systemctl --user show -p MainPID --value "$unit")
+    for p in $(pgrep -x bwrap); do
+        [ "$p" != "$main" ] && [ "$(ps -o ppid= -p "$p" | tr -d ' ')" != "$main" ] || continue
+        tr '\0' '\n' <"/proc/$p/cmdline" 2>/dev/null | grep -qxF "$HOME/.hermes/hermes-agent/.hermes/bin/hermes" && echo "$p"
+        tr '\0' '\n' <"/proc/$p/cmdline" 2>/dev/null | grep -qx hermes && echo "$p"
+    done
+    return 0
+}
+open=$(clients)
+if [ -n "$open" ]; then
+    echo "hermes-update: Hermes is open in a window; close it first:" >&2
+    ps -o pid,tty,lstart -p "$(paste -sd, <<<"$open")" >&2
+    exit 1
+fi
+
+was=$(systemctl --user is-active "$unit" || true)
+if [ "$was" = active ]; then
+    trap 'systemctl --user start "$unit" && echo "hermes-update: gateway started again"' EXIT
+    echo "hermes-update: stopping the gateway (up to 90 s while it finishes its work)"
+    systemctl --user stop "$unit"
+fi
+abox --update hermes update --yes --no-backup --no-gateway-restart "$@"
+# The web app is a bundle in the program folder, which Hermes can't rebuild
+# from its normal box.
+if [ -d "$HOME/.hermes/hermes-agent/apps/desktop/dist-webapp" ]; then
+    abox --update hermes webapp --build-only
+fi
