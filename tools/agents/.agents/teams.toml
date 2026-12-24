@@ -181,24 +181,26 @@ thinking = "max"
 label = "DeepSeek V4.1 Flash"
 
 # Codex (since 2026-12-14), on Thomas's ChatGPT Plus login (`codex login`,
-# kept in ~/.codex; credproxy later). The 6.3 series has one model so far,
-# GPT-6.3 Astra; the reviewer and debugger run GPT-6.2 Sol, the everyday
-# coding model with the larger context. effort is Codex's
-# model_reasoning_effort (low, medium, high, xhigh, max, ultra).
+# kept in ~/.codex; credproxy later). No GPT-6.3 Astra since 2026-12-24: it
+# used up the weekly limit. Measured on 17 five-hour windows, the same tokens
+# take about 1.5 times as much of the limit on Astra as on GPT-6.2 Sol (the
+# rate card says 4 times); GPT-6.1 Terra has half Sol's rates. So the lead,
+# reviewer and debugger run Sol, and Terra builds what Sol reviews. effort is
+# Codex's model_reasoning_effort (low, medium, high, xhigh, max, ultra).
 [codex]
 name = "Codex"
 clear = "/new"
 lead_start = "`hcx`"
 
 [codex.roles.repo-lead]
-model = "gpt-6.3-astra"
+model = "gpt-6.2-sol"
 effort = "high"
-label = "GPT-6.3 Astra"
+label = "GPT-6.2 Sol"
 
 [codex.roles.implementer]
-model = "gpt-6.3-astra"
-effort = "medium"
-label = "GPT-6.3 Astra"
+model = "gpt-6.1-terra"
+effort = "high"
+label = "GPT-6.1 Terra"
 
 [codex.roles.reviewer]
 model = "gpt-6.2-sol"
@@ -206,9 +208,9 @@ effort = "high"
 label = "GPT-6.2 Sol"
 
 [codex.roles.ux-designer]
-model = "gpt-6.3-astra"
+model = "gpt-6.1-terra"
 effort = "high"
-label = "GPT-6.3 Astra"
+label = "GPT-6.1 Terra"
 
 [codex.roles.debugger]
 model = "gpt-6.2-sol"

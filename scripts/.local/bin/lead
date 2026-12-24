@@ -22,12 +22,12 @@ lead still writes the PR body, the merge message and its Comments itself.
         Sonnet) never mixes with an OpenCode one (hoc: Gemini 4 Hydrogen;
         implementer Kimi K3.1 Pro, reviewer and debugger GLM-5.3) or a pi one
         (hpi: GPT-6 Luna; implementer Kimi K3.1 Pro, reviewer Haiku 5.5,
-        debugger GLM-5.3) or the Codex one (hcx: GPT-6.3 Astra; implementer
-        GPT-6.3 Astra, reviewer and debugger GPT-6.2 Sol). Models and role texts come from agents-gen
+        debugger GLM-5.3) or the Codex one (hcx: GPT-6.2 Sol; implementer
+        GPT-6.1 Terra, reviewer and debugger GPT-6.2 Sol). Models and role texts come from agents-gen
         (~/.agents/teams.toml and ~/.agents/roles). --engine
         is only for runs without a lead (a plain shell, default claude); one
         that differs from the lead's team is refused. The ux-designer is
-        Codex (GPT-6.3 Astra) for a Codex lead and Claude on every other team.
+        Codex (GPT-6.1 Terra) for a Codex lead and Claude on every other team.
         --model MODEL (Claude workers only) passes `--model MODEL` to claude
         through ha, to run one worker on another model (e.g. a reviewer on
         sonnet) and still send it the standard pointer with its name. Other
