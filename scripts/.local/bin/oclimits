@@ -84,10 +84,26 @@ if [ -n "$mode" ]; then
     jq -r '"balance now: $\(.left)"' <<<"$balance"
 fi
 
-jq -c --argjson now "$(date +%s)" --argjson budget "$budget" --argjson balance "$balance" '
+# OpenRouter's balance, which it does report: credits bought minus used. The
+# key stays in credproxy; the placeholder here only opens that one request
+# (provider openrouter-credits) and can't spend. When a read fails, the last
+# one stays, with its own time in `at`.
+openrouter=$(jq -c '.openrouter // null' "$dir/limits.json" 2>/dev/null) || openrouter=
+[ -n "$openrouter" ] || openrouter=null
+ph="$HOME/.config/gh/credproxy-oclimits"
+if [ -r "$ph" ]; then
+    read_now=$(curl -sf -m 10 -K <(printf 'header = "Authorization: Bearer %s"\n' "$(cat "$ph")") \
+        "${OCLIMITS_CREDITS_URL:-http://127.0.0.1:8790/openrouter-credits/credits}" 2>/dev/null |
+        jq -c --argjson now "$(date +%s)" '.data | select((.total_credits | type) == "number" and (.total_usage | type) == "number")
+            | {left: (.total_credits - .total_usage | . * 100 | round / 100), at: $now}' 2>/dev/null) || read_now=
+    [ -z "$read_now" ] || openrouter=$read_now
+fi
+
+jq -c --argjson now "$(date +%s)" --argjson budget "$budget" --argjson balance "$balance" --argjson openrouter "$openrouter" '
     .data.go // empty
     | {at: $now} + (with_entries(.value |= {percent, limited, resets_at: ((.resetsAt // 0) / 1000 | floor)}))
       + {budget: $budget, balance: $balance}
+      + (if $openrouter then {openrouter: $openrouter} else {} end)
 ' <<<"$out" > "$dir/limits.json.tmp" && [ -s "$dir/limits.json.tmp" ] && mv -f "$dir/limits.json.tmp" "$dir/limits.json"
 
 # History, for measuring how much of each Go window a team or model burns
