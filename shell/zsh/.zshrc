@@ -1,8 +1,25 @@
+# Unlock the VPS key before herdr starts. herdr logs in to the VPS at once, so
+# the passphrase prompt used to open in the terminal herdr was drawing in and
+# timed out (pinentry-timeout 6). ssh-add -T makes a test signature: silent when
+# the key is unlocked, a prompt when it isn't. The key then stays unlocked until
+# shutdown (max-cache-ttl-ssh). Only the desktop has this key.
+unlock_vps_key() {
+    local pub=~/.ssh/hostinger_vps.pub try
+    [[ -t 0 && -r $pub ]] || return 0
+    local -x GPG_TTY=$TTY SSH_AUTH_SOCK=$(gpgconf --list-dirs agent-ssh-socket)
+    gpg-connect-agent updatestartuptty /bye &> /dev/null
+    for try in 1 2 3; do
+        ssh-add -T $pub &> /dev/null && return 0
+    done
+    print "VPS key still locked; unlock it later with: ssh vps true"
+}
+
 # multiplexer init: herdr (launches or attaches its persistent session), tmux
 # where herdr isn't installed. HERDR_ENV/TMUX keep panes from nesting; HC_TERMINAL_ID
 # skips it in herdr-core (the herdr desktop app), which is a multiplexer itself.
 if [ "$PS1" != "" ] && [[ ! "$TERM" =~ screen ]] && [[ ! "$TERM" =~ tmux ]] && [ "$TMUX" = "" ] && [ "$KUBECONFIG" = "" ] && [ "$HERDR_ENV" != "1" ] && [ -z "$HC_TERMINAL_ID" ]; then
     if command -v herdr &> /dev/null; then
+        unlock_vps_key
         herdr
     elif command -v tmux &> /dev/null; then
         sessions=$(tmux list-sessions 2>/dev/null)
