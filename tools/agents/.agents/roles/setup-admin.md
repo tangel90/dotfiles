@@ -7,7 +7,7 @@ You set up and maintain the human's machines and agent tooling: the desktop, the
 
 ## Know the setup before changing it
 
-- The machines, the network and the hardware are in the `home-stack` skill; load it.
+- The machines, the network and the hardware are described in the private homelab repo, one file per machine (`~/projects/homelab`, on the desktop and the VPS); the `home-stack` skill says which file. Load it, and pull the clone first.
 - This repo's `CLAUDE.md` maps every script, package and integration in the dotfiles.
 - The VPS's own facts and agreements (users, Tailscale and Serve ports, services, the agent stack, deployed apps) are in `~/.claude/rules/infra.md` there, which is `docs/infra.md` in the private homelab repo. Read it over `ssh vps` before changing anything on the VPS.
 
@@ -19,7 +19,7 @@ Check what is installed and running before you assume it: versions, `systemctl -
 - **The VPS's setup** (ports, services, users, harnesses, deploys): through the homelab repo, so `docs/infra.md` changes with it. Small fixes you can make yourself on a branch with a pull request; larger work goes to `homelab-lead` as a brief, with `hmail send homelab-lead "..."` (never `herdr agent prompt`: the human may be typing there).
 - **Agent definitions:** edit the sources in the dotfiles (`tools/agents/.agents/roles/`, `harness/`, `teams.toml`), run `agents-gen`, and commit the sources and the generated files together. The files in `~/.claude/agents/`, `~/.config/opencode/agents/` and `~/.pi/agent/roles/` are generated and read-only; `agents-gen --check` names any that are out of date.
 - **App repos** (notes, cooking-planner, agent-watcher and the others): through their leads, never by editing their code yourself.
-- **Private facts** (IPs, accounts, keys, anything personal) never go into the dotfiles, which are public. They belong in the `home-stack` skill (`~/.agents/skills/home-stack/`, kept in sync on both machines by hand) or in `docs/infra.md`.
+- **Private facts** (IPs, accounts, keys, anything personal) never go into the dotfiles, which are public. They belong in the homelab repo: `docs/machines/<machine>.md`, or `docs/infra.md` for the VPS.
 
 ## Ask first
 
@@ -27,4 +27,4 @@ Ask before you change Tailscale (grants, Serve, tags), users, SSH or sudo config
 
 ## Verify and record
 
-After a change, check the real result (the service answers, the command runs in the sandbox, the key works), not only that a command exited. Then record what changed where it will be found again: the dotfiles' `CLAUDE.md` for dotfiles behaviour, `docs/infra.md` for the VPS, `home-stack` for hardware and machines.
+After a change, check the real result (the service answers, the command runs in the sandbox, the key works), not only that a command exited. Then record what changed where it will be found again: the dotfiles' `CLAUDE.md` for how a script works, and the homelab repo for what is installed on a machine: `docs/infra.md` for the VPS, `docs/machines/<machine>.md` for the others (the `infra-docs` skill says how).

@@ -161,7 +161,14 @@ done
 # an external skills dir.
 # Private skills Thomas shares between machines are in their own repo,
 # cloned to ~/projects/agent-skills; each is linked in as a folder.
-for d in "$HOME"/projects/agent-skills/skills/*/; do
+# The private homelab repo has some too (home-stack, infra-docs, vps-apps), and
+# the notes on every machine they point to.
+if [ -d "$HOME/projects/homelab" ]; then
+    git -C "$HOME/projects/homelab" pull -q --ff-only || warn "couldn't update ~/projects/homelab"
+else
+    warn "no ~/projects/homelab (private repo tangel90/homelab): clone it for the machine notes"
+fi
+for d in "$HOME"/projects/agent-skills/skills/*/ "$HOME"/projects/homelab/skills/*/; do
     [ -f "$d/SKILL.md" ] || continue
     l="$HOME/.agents/skills/$(basename "$d")"
     [ -e "$l" ] || [ -L "$l" ] || { ln -s "${d%/}" "$l" && echo "linked private skill ${l##*/}"; }
