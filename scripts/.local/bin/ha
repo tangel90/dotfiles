@@ -57,6 +57,20 @@ shift
 # agents share the session `default` and replace each other's page.
 pane_env=(--env HERDR_AGENT_PANE=1 --env "AGENT_BROWSER_SESSION=$name")
 
+# The effort from the agent's definition (teams.toml): Claude Code applies that
+# header only to subagents and ignores it with --agent (2.1.357), so it goes in
+# as a flag, unless the caller gives one.
+if [ "$kind" = claude ] && [ -z "$typed" ] && [[ " $* " != *" --effort"[\ =]* ]]; then
+    role=
+    for ((i = 1; i < $#; i++)); do
+        [ "${!i}" = --agent ] && { j=$((i + 1)); role=${!j}; }
+    done
+    if [[ $role =~ ^[a-z0-9-]+$ ]] && [ -f "$HOME/.claude/agents/$role.md" ]; then
+        effort=$(sed -n '2,/^---$/s/^effort: *//p' "$HOME/.claude/agents/$role.md")
+        [ -z "$effort" ] || set -- --effort "$effort" "$@"
+    fi
+fi
+
 # The caller's workspace, not whichever one the UI has focused. Asked via the
 # pane: HERDR_WORKSPACE_ID goes stale once the pane moves to another workspace.
 # --workspace is for callers without a pane of their own, like hp's popup.

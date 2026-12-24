@@ -18,7 +18,7 @@ lead still writes the PR body, the merge message and its Comments itself.
         ticket's Status in-progress, Owner and Branch. Prints "NAME PANE".
         Subscribing to the worker's idle notification stays with the lead.
         Teams: the lead's own harness picks the workers' engine, so a Claude
-        lead (repo-lead: Opus; implementer Opus, reviewer Sonnet, debugger
+        lead (repo-lead: Opus; implementer Sonnet, reviewer Sonnet, debugger
         Sonnet) never mixes with an OpenCode one (hoc: Gemini 4 Hydrogen;
         implementer Kimi K3.1 Pro, reviewer and debugger GLM-5.3) or a pi one
         (hpi: GPT-6 Luna; implementer Kimi K3.1 Pro, reviewer Haiku 5.5,
@@ -29,8 +29,8 @@ lead still writes the PR body, the merge message and its Comments itself.
         that differs from the lead's team is refused. The ux-designer is
         Codex (GPT-6.1 Terra) for a Codex lead and Claude on every other team.
         --model MODEL (Claude workers only) passes `--model MODEL` to claude
-        through ha, to run one worker on another model (e.g. a reviewer on
-        sonnet) and still send it the standard pointer with its name. Other
+        through ha, to run one worker on another model (e.g. a risky ticket's
+        reviewer on opus) and still send it the standard pointer with its name. Other
         engines take their model from the role file, so it is refused there.
         An OpenCode worker (~/.config/opencode/agents/ROLE.md holds its
         model and instructions): lead writes the worktree's

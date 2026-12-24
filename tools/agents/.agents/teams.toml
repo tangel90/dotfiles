@@ -8,6 +8,11 @@
 # fields that harness's definition gets: Claude model/tools, OpenCode model,
 # pi model/thinking.
 
+# Since 2026-12-24 the implementer is Sonnet 5.6 (was Opus) and the lead runs
+# at effort high; roles without an effort use the settings' effortLevel
+# (medium). Expected 21-25% less usage at API prices. To judge it: compare
+# review-round events of tickets claimed before and after that date (Sonnet
+# implementers before it had documentation tickets only, from 2026-12-13).
 [claude]
 name = "Claude"
 clear = "/clear"
@@ -15,11 +20,12 @@ lead_start = "`ha --host <repo>-lead --agent repo-lead`"
 
 [claude.roles.repo-lead]
 model = "opus"
+effort = "high"
 label = "Opus"
 
 [claude.roles.implementer]
-model = "opus"
-label = "Opus"
+model = "sonnet"
+label = "Sonnet"
 
 [claude.roles.reviewer]
 model = "sonnet"
