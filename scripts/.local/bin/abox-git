@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+"""abox-git: a boxed worker's own Git data, outside its folder (homelab H-124).
+
+A git worktree shares its repo's .git, so a box that can commit could also
+write .git/config or hooks, and the next git command outside the box (the
+lead's, yours) would run what it planted there, with your full rights. So a
+boxed worker gets a clone instead, whose Git data ("store") lives in
+~/.local/share/abox/git/NAME, read-only to every box but its own. Outside, the
+folder's .git is a file that points nowhere, so git stops there with "gitfile
+does not point to a valid repository" and never reads anything a box wrote
+(with no .git, or an empty one, git would accept the folder itself as a bare
+repo if the box put HEAD and config in it). In the box abox mounts a file over
+it that points to the store. Read a worker's branch from the main checkout, or
+run git in its folder through abox: `abox git status`. The clone borrows the repo's objects (--shared), so it is small.
+
+Commits come back by fetching: git runs no hooks, filters or configured
+commands of the repo it fetches from. A watcher abox starts does it every few
+seconds, so in the main checkout agent/TOPIC moves as it did with a worktree.
+
+    abox-git new REPO DIR BRANCH        clone at DIR on BRANCH (made if missing)
+    abox-git new REPO DIR --detach REF  a reviewer's: detached at REF; in the
+                                        box `git fetch` updates every branch
+    abox-git cover REPO DIR SUBDIR      no new folder: the box in DIR gets Git
+                                        data of its own over REPO/.git, for
+                                        commits in the shared folder SUBDIR of
+                                        REPO (the Codex designer). Only commits
+                                        inside SUBDIR come back, onto the
+                                        branch REPO has checked out.
+    abox-git sync DIR [--quiet]         fetch DIR's new commits now
+    abox-git rm DIR [--force] [--dry-run]
+                                        sync, then remove the folder and its
+                                        stores; refuses when files are
+                                        uncommitted or commits can't be fetched
+    abox-git list                       DIR, repo, branch of every clone
+    abox-git path [DIR]                 the clone DIR is in, exit 1 if none
+
+    abox-git mounts DIR, watch PID DIR  for abox
+
+A store holds git/ (the only part its box can write), link (the .git file the
+box sees) and meta.json.
+"""
+
+import contextlib
+import fcntl
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+STORES = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "abox" / "git"
+FETCH = ["-c", "fetch.fsckObjects=true", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+         "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head"]
+
+
+NOWHERE = "gitdir: /nonexistent/this-clone-has-git-only-in-its-box-see-abox-git\n"
+
+
+class Failed(Exception):
+    pass
+
+
+def git(*args, cwd, check=True):
+    """git in a repo no box can write: a main checkout, or a store before its
+    first box. Never call it in a clone's folder or on a used store."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        r = subprocess.run(["git", *map(str, args)], cwd=cwd, env=env, text=True, capture_output=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        raise Failed(f"git {args[0]} took over 5 minutes in {cwd}")
+    if check and r.returncode:
+        raise Failed(f"git {' '.join(map(str, args))} (in {cwd}): {r.stderr.strip() or r.returncode}")
+    return r.stdout.strip() if check else r
+
+
+def key(path):
+    return str(path).replace("%", "%25").replace("/", "%")
+
+
+def stores(d):
+    """The stores of the box in D: its own clone, and what it covers."""
+    out = []
+    for s in (STORES / key(d), STORES / (key(d) + "+cover")):
+        if (s / "meta.json").is_file():
+            out.append((s, json.loads((s / "meta.json").read_text())))
+    return out
+
+
+def find(d):
+    """The clone folder D is in, or None."""
+    d = Path(d).resolve()
+    return next((p for p in (d, *d.parents) if (STORES / key(p) / "meta.json").is_file()), None)
+
+
+def write_meta(store, meta):
+    tmp = store / "meta.tmp"
+    tmp.write_text(json.dumps(meta, indent=1) + "\n")
+    tmp.replace(store / "meta.json")
+
+
+@contextlib.contextmanager
+def locked(name):
+    STORES.mkdir(parents=True, exist_ok=True)
+    with (STORES / f".lock-{name}").open("w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
+
+
+def setup_store(repo, gitdir):
+    """What a worktree would have shared: identity, hooks path, excludes."""
+    for k in ("user.name", "user.email", "core.hooksPath"):
+        v = git("config", "--local", "--get", k, cwd=repo, check=False).stdout.strip()
+        if v:
+            git("--git-dir", gitdir, "config", k, v, cwd=gitdir)
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=repo))
+    ex = common / "info/exclude"
+    lines = ex.read_text().splitlines() if ex.is_file() else []
+    lines += [x for x in (".opencode/", ".pi/", ".claude/worktrees/") if x not in lines]
+    (gitdir / "info").mkdir(exist_ok=True)
+    (gitdir / "info/exclude").write_text("\n".join(lines) + "\n")
+
+
+def cmd_new(repo, d, branch, ref=None):
+    repo, d = Path(repo).resolve(), Path(d).absolute()
+    d = d.parent.resolve() / d.name
+    store = STORES / key(d)
+    if d.exists() or store.exists():
+        raise Failed(f"{d if d.exists() else store} exists already")
+    if any(c.isspace() for c in str(d)):
+        raise Failed(f"{d}: no spaces, please")
+    d.parent.mkdir(parents=True, exist_ok=True)
+    store.mkdir(parents=True)
+    try:
+        git("clone", "--quiet", "--shared", "--no-checkout", repo, d, cwd=repo)
+        default = git("symbolic-ref", "--short", "HEAD", cwd=repo, check=False).stdout.strip()
+        if ref:
+            sha = git("rev-parse", "--verify", f"{ref}^{{commit}}", cwd=repo)
+            git("checkout", "--quiet", "--detach", sha, cwd=d)
+            # No branch is checked out, so a fetch may update them all by name.
+            git("config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*", cwd=d)
+            git("fetch", "--quiet", "origin", cwd=d)
+        else:
+            has = git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", cwd=repo, check=False)
+            sha = has.stdout.strip() or git("rev-parse", "HEAD", cwd=repo)
+            git("checkout", "--quiet", "--no-track", "-B", branch, sha, cwd=d)
+            if default and default != branch:
+                git("branch", "--quiet", "--force", "--no-track", default, f"origin/{default}", cwd=d)
+            if has.returncode:
+                git("branch", "--no-track", branch, sha, cwd=repo)
+        setup_store(repo, d / ".git")
+        (d / ".git").rename(store / "git")
+        (store / "link").write_text(f"gitdir: {store / 'git'}\n")
+        (d / ".git").write_text(NOWHERE)
+        write_meta(store, dict(dir=str(d), repo=str(repo), mount=str(d / ".git"), branch=None if ref else branch,
+                               subdir=None, synced=sha))
+    except BaseException:
+        shutil.rmtree(d, ignore_errors=True)
+        shutil.rmtree(store, ignore_errors=True)
+        raise
+    print(f"abox-git: {d} is a clone of {repo} " + (f"at {sha[:9]}" if ref else f"on {branch}"))
+
+
+def cmd_cover(repo, d, subdir):
+    repo, d = Path(repo).resolve(), Path(d).resolve()
+    store = STORES / (key(d) + "+cover")
+    if store.exists():
+        return
+    if not (repo / ".git").is_dir() or not (repo / subdir).is_dir():
+        raise Failed(f"{repo} is no main checkout with a folder {subdir}")
+    branch = git("symbolic-ref", "--short", "HEAD", cwd=repo)
+    store.mkdir(parents=True)
+    try:
+        # Not --shared: the store hides the repo's .git in the box, objects too.
+        git("clone", "--quiet", "--no-hardlinks", "--no-checkout", "--branch", branch, repo, store / "tmp", cwd=repo)
+        git("reset", "--quiet", "--mixed", cwd=store / "tmp")  # the index; the files are the repo's own
+        setup_store(repo, store / "tmp/.git")
+        (store / "tmp/.git").rename(store / "git")
+        (store / "tmp").rmdir()
+        write_meta(store, dict(dir=str(d), repo=str(repo), mount=str(repo / ".git"), branch=branch, subdir=subdir,
+                               synced=git("rev-parse", "HEAD", cwd=repo)))
+    except BaseException:
+        shutil.rmtree(store, ignore_errors=True)
+        raise
+    print(f"abox-git: the box in {d} commits in {repo}/{subdir} with Git data of its own")
+
+
+def sync_store(store):
+    """Fetch the store's branch into its repo. True if it moved."""
+    with locked(store.name):
+        if not (store / "meta.json").is_file():
+            return False
+        meta = json.loads((store / "meta.json").read_text())
+        if not meta["branch"]:
+            return False
+        repo, ref, src = Path(meta["repo"]), f"refs/heads/{meta['branch']}", store / "git"
+        out = git("ls-remote", src, ref, cwd=repo).split()
+        if not out or out[0] == meta["synced"]:
+            return False
+        new = out[0]
+        if meta["subdir"]:
+            with locked(key(repo)):  # several designers, one checkout
+                land(repo, src, ref, new, meta["subdir"])
+        else:
+            git(*FETCH, src, ref, cwd=repo)
+            cur = git("rev-parse", "--verify", "--quiet", ref, cwd=repo, check=False).stdout.strip()
+            # The box may rewrite its own commits, but not drop ones somebody
+            # else put on the branch in the main checkout meanwhile.
+            if cur and cur not in (new, meta["synced"]) and \
+                    git("merge-base", "--is-ancestor", cur, new, cwd=repo, check=False).returncode:
+                raise Failed(f"{meta['branch']} moved in {repo} ({cur[:9]}) and in {meta['dir']} ({new[:9]}); "
+                             f"rebase in the box (git fetch; git rebase origin/{meta['branch']})")
+            if cur != new:
+                holder = git("for-each-ref", "--format=%(worktreepath)", ref, cwd=repo)
+                if holder:
+                    raise Failed(f"{meta['branch']} is checked out in {holder}")
+                git("update-ref", "-m", "abox-git: sync", ref, new, cur or "0" * 40, cwd=repo)
+        meta["synced"] = new
+        write_meta(store, meta)
+        return True
+
+
+def land(repo, src, ref, new, subdir):
+    """Put a covered store's commits on the branch the repo has checked out.
+    The files are shared and already there, so only the branch and the index
+    entries of the changed paths move."""
+    if git("symbolic-ref", "HEAD", cwd=repo) != ref:
+        raise Failed(f"{repo} isn't on {ref.removeprefix('refs/heads/')} any more")
+    git(*FETCH, src, ref, cwd=repo)
+    head = git("rev-parse", "HEAD", cwd=repo)
+    # Every commit, not only the sum: checks and hooks outside SUBDIR run
+    # outside the box.
+    for c in git("rev-list", new, f"^{head}", cwd=repo).split():
+        for p in git("diff-tree", "-r", "-m", "--root", "--no-commit-id", "--name-only", "-z", c, cwd=repo).split("\0"):
+            if p and not p.startswith(subdir + "/"):
+                raise Failed(f"commit {c[:9]} changes {p}, outside {subdir}/; not taken into {repo}")
+    if git("merge-base", "--is-ancestor", head, new, cwd=repo, check=False).returncode == 0:
+        tip = new
+    else:
+        r = git("merge-tree", "--write-tree", head, new, cwd=repo, check=False)
+        if r.returncode:
+            raise Failed(f"the box's commits conflict with {repo}'s; merge {new[:9]} there by hand")
+        tip = git("commit-tree", r.stdout.split()[0], "-p", head, "-p", new, "-m",
+                  f"Merge a boxed designer's commits in {subdir}/", cwd=repo)
+    paths = [p for p in git("diff", "--name-only", "--no-renames", "-z", head, tip, cwd=repo).split("\0") if p]
+    git("update-ref", "-m", "abox-git: sync", ref, tip, head, cwd=repo)
+    for i in range(0, len(paths), 200):
+        git("--literal-pathspecs", "reset", "--quiet", "HEAD", "--", *paths[i:i + 200], cwd=repo)
+
+
+def cmd_sync(d, quiet=False):
+    d = find(d)
+    if not d:
+        raise Failed("no clone there")
+    for store, meta in stores(d):
+        if sync_store(store) and not quiet:
+            print(f"abox-git: {meta['repo']}: {meta['branch']} has the commits from {d}")
+
+
+def cmd_rm(d, force=False, dry=False):
+    d = find(d)
+    if not d:
+        raise Failed("no clone there")
+    if not dry:
+        try:
+            cmd_sync(d)
+        except Failed:
+            if not force:
+                raise
+    if not force and d.is_dir():
+        # In a box: the clone's config is the worker's.
+        r = subprocess.run(["abox", "git", "status", "--porcelain"], cwd=d, text=True, capture_output=True)
+        if r.returncode or r.stdout.strip():
+            raise Failed(f"{d} has uncommitted files, or git fails there; --force removes it anyway\n"
+                         + (r.stdout + r.stderr).strip())
+    if dry:
+        return
+    for store, _ in stores(d):
+        with locked(store.name):
+            shutil.rmtree(store)
+        (STORES / f".lock-{store.name}").unlink(missing_ok=True)
+    shutil.rmtree(d, ignore_errors=True)
+    if d.exists():
+        raise Failed(f"could not remove all of {d}")
+    print(f"abox-git: removed {d}")
+
+
+def cmd_watch(pid, dirs):
+    """Sync DIRS while the box runs, and once more after it ends."""
+    said = {}
+    while True:
+        alive = os.path.exists(f"/proc/{pid}")
+        for d in dirs:
+            for store, meta in stores(Path(d)):
+                try:
+                    sync_store(store)
+                    said.pop(store, None)
+                except (Failed, OSError, ValueError) as e:
+                    if said.get(store) != str(e):  # once per problem
+                        said[store] = str(e)
+                        with (STORES / "sync.log").open("a") as fh:
+                            fh.write(f"{time.strftime('%F %T')} {d}: {e}\n")
+        if not alive:
+            return
+        time.sleep(3)
+
+
+def main(a):
+    flags = {x for x in a if x in ("--quiet", "--force", "--dry-run")}
+    a = [x for x in a if x not in flags]
+    match a:
+        case ["new", repo, d, "--detach", ref]: cmd_new(repo, d, None, ref)
+        case ["new", repo, d, branch]: cmd_new(repo, d, branch)
+        case ["cover", repo, d, subdir]: cmd_cover(repo, d, subdir.strip("/"))
+        case ["sync", d]: cmd_sync(d, "--quiet" in flags)
+        case ["rm", d]: cmd_rm(d, "--force" in flags, "--dry-run" in flags)
+        case ["watch", pid, *dirs]: cmd_watch(int(pid), dirs)
+        case ["mounts", d]:
+            for store, meta in stores(Path(d)):
+                if meta["subdir"]:
+                    print(f"--bind\t{store / 'git'}\t{meta['mount']}\t")
+                else:
+                    print(f"--bind\t{store / 'git'}\t{store / 'git'}\t")
+                    print(f"--ro-bind\t{store / 'link'}\t{meta['mount']}\t{meta['repo']}")
+        case ["path", *d] if len(d) < 2:
+            p = find(d[0] if d else ".")
+            if not p:
+                sys.exit(1)
+            print(p)
+        case ["list"]:
+            for m in sorted(STORES.glob("*/meta.json")):
+                meta = json.loads(m.read_text())
+                if not meta["subdir"]:
+                    print(f"{meta['dir']}\t{meta['repo']}\t{meta['branch'] or ''}")
+        case _:
+            print(__doc__.strip())
+            sys.exit(0 if a in (["-h"], ["--help"]) else 2)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except Failed as e:
+        sys.exit(f"abox-git: {e}")

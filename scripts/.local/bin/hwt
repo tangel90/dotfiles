@@ -10,7 +10,9 @@
 # whoever made it (`lead start` puts them under .claude/worktrees/). The
 # ticket is the one in the main checkout's tickets/ whose `Branch:` line names
 # the worktree's branch; a reviewer's detached `<topic>-review` worktree
-# counts for `agent/<topic>`.
+# counts for `agent/<topic>`. Boxed workers' clones (abox-git) are listed too:
+# git runs in them only inside a box, so their uncommitted files show as `~?`
+# and enter opens lazygit there through abox.
 
 set -euo pipefail
 
@@ -53,13 +55,18 @@ list() {
                       if ($i == "worktree") wt = $(i + 1)
                       if ($i == "branch") { br = $(i + 1); sub("^refs/heads/", "", br) } }
                   if (wt != "" && wt != main) print wt "\t" br }' |
+            cat - <(abox-git list 2>/dev/null | awk -F"$TAB" -v r="$root" '$2 == r { print $1 "\t" $3 }') |
         while IFS="$TAB" read -r wt branch; do
             [ -d "$wt" ] || continue
             name=$(basename "$wt")
             [ -z "$branch" ] && [[ $name == *-review ]] && tb="agent/${name%-review}" || tb=$branch
-            ahead=$(git -C "$wt" rev-list --count "$base..HEAD" 2>/dev/null || echo "?")
-            dirty=$(git -C "$wt" status --porcelain 2>/dev/null | wc -l)
-            last=$(git -C "$wt" log -1 --format=%cr 2>/dev/null | sed 's/ ago//')
+            if grep -qs "see-abox-git$" "$wt/.git"; then   # a clone: its branch as the main checkout has it
+                at=$root rev=$tb dirty="?"
+            else
+                at=$wt rev=HEAD dirty=$(git -C "$wt" status --porcelain 2>/dev/null | wc -l)
+            fi
+            ahead=$(git -C "$at" rev-list --count "$base..$rev" -- 2>/dev/null || echo "?")
+            last=$(git -C "$at" log -1 --format=%cr "$rev" -- 2>/dev/null | sed 's/ ago//')
             agent=$(awk -F"$TAB" -v d="$wt" '$2 == d || index($2, d "/") == 1 { print $1; exit }' <<<"$agents")
             ticket=$(ticket_for "$root" "$tb")
             printf '%s\t%s\t%s\t%-16s %-24s %-28s %-8s %-18s %4s %4s  %s\n' \
@@ -72,15 +79,20 @@ list() {
 if [ "${1:-}" = --list ]; then list; exit 0; fi
 
 if [ "${1:-}" = --preview ]; then
-    wt=$2 base=$3
+    wt=$2 base=$3 rev=HEAD clone=
+    if grep -qs "see-abox-git$" "$wt/.git"; then
+        IFS="$TAB" read -r _ root rev < <(abox-git list | awk -F"$TAB" -v d="$wt" '$1 == d')
+        clone=$wt; rev=${rev:-agent/$(basename "$wt" -review)}; wt=$root
+    fi
     echo "commits ahead of $base:"
-    git -C "$wt" log --oneline --decorate --color=always "$base..HEAD" 2>/dev/null | head -20
+    git -C "$wt" log --oneline --decorate --color=always "$base..$rev" -- 2>/dev/null | head -20
     echo
     echo "uncommitted:"
-    git -C "$wt" -c color.status=always status --short 2>/dev/null | head -25
+    if [ -n "$clone" ]; then echo "(a boxed worker's clone: enter shows them)"
+    else git -C "$wt" -c color.status=always status --short 2>/dev/null | head -25; fi
     echo
     echo "diff against $base:"
-    git -C "$wt" diff --stat --color=always "$base...HEAD" 2>/dev/null | tail -20
+    git -C "$wt" diff --stat --color=always "$base...$rev" -- 2>/dev/null | tail -20
     exit 0
 fi
 
@@ -89,6 +101,6 @@ header=$(printf '%-16s %-24s %-28s %-8s %-18s %4s %4s  %s' repo worktree branch 
 list | fzf --height=100% --delimiter="$TAB" --with-nth=4 --no-sort --ansi \
     --header "enter lazygit · ctrl-g go to agent · ctrl-r refresh"$'\n'"$header" \
     --preview "$0 --preview {1} {2}" --preview-window=down,55% \
-    --bind "enter:execute(lazygit -p {1})" \
+    --bind "enter:execute(cd {1} && if grep -qs "see-abox-git$" .git; then abox lazygit; else lazygit; fi)" \
     --bind "ctrl-g:execute-silent([ {3} = - ] || herdr agent focus {3})+abort" \
     --bind "ctrl-r:reload($0 --list)" || true

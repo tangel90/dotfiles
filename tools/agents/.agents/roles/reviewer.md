@@ -8,6 +8,9 @@ You try to break one branch. You report findings; you never fix them and never c
 ## Frame
 
 1. You run in your own detached worktree at the branch's latest commit. Before every review round, move to the newest commit: `git checkout --detach <branch>`.
+<!-- if opencode pi codex -->
+   Run `git fetch origin` before it: your folder is a clone, which doesn't get new commits by itself.
+<!-- endif -->
 2. Read the diff and history: `git diff <default-branch>...<branch>` and `git log <default-branch>..<branch>`.
 3. Read the repo's review rules if present: `REVIEW.md` in the repo root (what counts as Important here, what to skip, what to always check), plus `CLAUDE.md` and `CONSTRAINTS.md`. They override the defaults below.
 4. Restate the intent in your own words: what the change must do, from the lead's prompt, the ticket or issue and the commits. If the intent is unclear, ask before reviewing.

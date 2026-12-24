@@ -51,6 +51,11 @@ lead still writes the PR body, the merge message and its Comments itself.
         same branch (a reviewer: detached), writable for it: --add-dir for
         Claude, a line in ~/.config/abox/rw for boxed workers. Recorded in
         .claude/worktrees/.also-TOPIC, so a later reviewer start finds it.
+        A boxed worker (OpenCode, pi, Codex) gets a clone instead of a
+        worktree, in the same place, made and removed by abox-git: a box that
+        can write the repo's .git could plant a command there (homelab
+        H-124). Its commits reach agent/TOPIC here within seconds. A Codex
+        designer commits in the prototypes repo the same way.
 
     lead ship ID --body FILE [--merge-msg FILE] [--dry-run]
         Pushes the ticket's Branch, opens its PR (or reuses PR:), posts the
@@ -373,6 +378,52 @@ def also_repo(path, root):
     return p
 
 
+ABOX_GIT = str(Path(__file__).resolve().parent / "abox-git")
+BOXED = ("opencode", "pi", "codex")
+
+
+def is_clone(wt):
+    return wt.is_dir() and quiet([ABOX_GIT, "path", str(wt)]) == (0, str(wt.resolve()))
+
+
+def sync_clone(wt):
+    """The newest commits of a boxed worker, before anything reads its branch."""
+    if is_clone(wt):
+        run([ABOX_GIT, "sync", str(wt)])
+
+
+def checkout(repo, wt, branch, boxed, detach=False):
+    """The worker's folder WT on BRANCH (a reviewer's: detached at it): a
+    worktree, or for a boxed worker a clone with Git data of its own."""
+    if wt.is_dir():
+        clone = is_clone(wt)
+        if clone and not boxed:
+            sys.exit(f"lead: {wt} is a boxed worker's clone; remove it first: abox-git rm {wt}")
+        if boxed and not clone:
+            say(f"+ {wt} is a worktree from before abox-git, so its box can still write {repo}/.git")
+        if not detach:
+            say(f"+ worktree {wt} exists, reusing it")
+        elif clone:  # git in a clone only runs in a box
+            run(["abox", "sh", "-c", 'git fetch --quiet origin && git checkout --quiet --detach "$1"', "sh", branch], cwd=wt)
+        else:
+            run(["git", "checkout", "--detach", branch], cwd=wt)
+    elif boxed:
+        run([ABOX_GIT, "new", str(repo), str(wt), *(["--detach"] if detach else []), branch])
+    elif detach:
+        run(["git", "worktree", "add", "--detach", str(wt), branch], cwd=repo)
+    elif branch_exists(repo, branch):
+        run(["git", "worktree", "add", str(wt), branch], cwd=repo)
+    else:
+        run(["git", "worktree", "add", str(wt), "-b", branch], cwd=repo)
+
+
+def remove_checkout(repo, wt):
+    if is_clone(wt):
+        run([ABOX_GIT, "rm", str(wt)])
+    elif wt.is_dir():
+        run(["git", "worktree", "remove", str(wt)], cwd=repo)
+
+
 def exclude_worktrees(repo):
     common = Path(quiet(["git", "rev-parse", "--git-common-dir"], cwd=repo)[1])
     ex = (common if common.is_absolute() else repo / common) / "info" / "exclude"
@@ -501,7 +552,7 @@ def cmd_start(a):
     # OpenCode and pi workers run in abox, which hides herdr's socket (homelab
     # H-17): `herdr agent prompt` fails there, hmail only writes a file that
     # hmail's daemon types in outside the box.
-    if lead and engine in ("opencode", "pi", "codex"):
+    if lead and engine in BOXED:
         reply += " herdr isn't reachable from your sandbox; hmail is."
     # `lead ship` finds the reviewer's report by this name, and a Claude
     # worker can't see its herdr name, so the pointer tells it.
@@ -525,23 +576,18 @@ def cmd_start(a):
         branch = f"agent/{a.topic}"
         if not branch_exists(root, branch):
             sys.exit(f"lead: no branch {branch} to review")
+        sync_clone(root / ".claude/worktrees" / a.topic)
         wt = root / ".claude/worktrees" / f"{a.topic}-review"
-        if wt.is_dir():
-            run(["git", "checkout", "--detach", branch], cwd=wt)
-        else:
-            run(["git", "worktree", "add", "--detach", str(wt), branch], cwd=root)
+        checkout(root, wt, branch, engine in BOXED, detach=True)
         sha = quiet(["git", "rev-parse", "--short", branch], cwd=root)[1]
         msg = (f"[{tid}] review {branch} ({sha}) against {ticket}. "
                f"Report as a Comment there. {lead_note}")
+        if engine in BOXED:
+            msg += " Your folder is a clone: `git fetch origin` brings later commits of the branch into it."
     else:
         branch = f"agent/{br_pre}{a.topic}"
         wt = root / ".claude/worktrees" / f"{wt_pre}{a.topic}"
-        if wt.is_dir():
-            say(f"+ worktree {wt} exists, reusing it")
-        elif branch_exists(root, branch):
-            run(["git", "worktree", "add", str(wt), branch], cwd=root)
-        else:
-            run(["git", "worktree", "add", str(wt), "-b", branch], cwd=root)
+        checkout(root, wt, branch, engine in BOXED)
         msg = f"[{tid}] work on {ticket}. Report as a Comment there. {lead_note}"
 
     # The other repo this ticket changes: given with --also, or for a reviewer
@@ -555,36 +601,33 @@ def cmd_start(a):
         also_wt = also / ".claude/worktrees" / wt.name
         exclude_worktrees(also)
         if a.role == "reviewer":
+            sync_clone(also / ".claude/worktrees" / a.topic)
             if not branch_exists(also, branch):
                 sys.exit(f"lead: no branch {branch} in {also} to review")
-            if also_wt.is_dir():
-                run(["git", "checkout", "--detach", branch], cwd=also_wt)
-            else:
-                run(["git", "worktree", "add", "--detach", str(also_wt), branch], cwd=also)
+            checkout(also, also_wt, branch, engine in BOXED, detach=True)
             msg += f" The branch also changes {also}: review {branch} there, in {also_wt}."
         else:
-            if also_wt.is_dir():
-                say(f"+ worktree {also_wt} exists, reusing it")
-            elif branch_exists(also, branch):
-                run(["git", "worktree", "add", str(also_wt), branch], cwd=also)
-            else:
-                run(["git", "worktree", "add", str(also_wt), "-b", branch], cwd=also)
+            checkout(also, also_wt, branch, engine in BOXED)
             say(f"+ record {also} in {state}")
             if not DRY:
                 state.write_text(f"{also}\n")
             msg += (f" This ticket also changes {also}: work and commit there only in {also_wt}"
                     f" (branch {branch}), never in {also} itself; lead ship merges it.")
-        if engine in ("opencode", "pi", "codex"):
+        if engine in BOXED:
             grant_rw(wt, also_wt)
         else:
             add_dirs.append(also_wt)
 
-    # A boxed designer writes the prototypes' site/ and commits there. Only
-    # site/, not the repo: its hooks, ./check and tools also run outside the
-    # box, so they stay read-only in it.
+    # A boxed designer writes the prototypes' site/ and commits there, with Git
+    # data of its own mounted over the repo's .git. Only site/, not the repo:
+    # its hooks, ./check and tools also run outside the box, so they stay
+    # read-only in it, and commits outside site/ aren't taken over.
     if proto and engine == "codex":
         if not (proto / "site").is_dir():
             sys.exit(f"lead: {proto} has no site/ folder")
+        if not DRY and not is_clone(wt):
+            sys.exit(f"lead: {wt} is an old worktree; remove it (git worktree remove), then start the designer again")
+        run([ABOX_GIT, "cover", str(proto), str(wt), "site"])
         grant_rw(wt, proto / "site")
 
     if engine == "pi":
@@ -733,6 +776,8 @@ def cmd_ship(a):
     for pre in ("fix-", "design-"):
         if topic.startswith(pre):
             topic = topic[len(pre):]
+    for wt_name in dict.fromkeys((topic, full)):
+        sync_clone(root / ".claude/worktrees" / wt_name)
     title = re.sub(r"^#\s+\S+\s+", "", ticket.read_text().splitlines()[0]).strip()
     default = quiet(["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], cwd=root)[1].split("/")[-1] or "main"
     if branch in (default, f"agent/{default}"):
@@ -774,6 +819,8 @@ def cmd_ship(a):
     state = also_state(root, topic)
     also = Path(state.read_text().strip()) if state.is_file() else None
     if also:
+        for wt_name in dict.fromkeys((topic, full)):
+            sync_clone(also / ".claude/worktrees" / wt_name)
         base = quiet(["git", "branch", "--show-current"], cwd=also)[1]
         if not base:
             sys.exit(f"lead: {also} has no branch checked out; check it out, then ship again")
@@ -785,11 +832,16 @@ def cmd_ship(a):
         else:
             if quiet(["git", "merge-base", "--is-ancestor", base, branch], cwd=also)[0] != 0:
                 wt_dirs = [also / ".claude/worktrees" / n for n in (topic, f"fix-{topic}")]
-                wt = next((d for d in wt_dirs if d.is_dir() and
-                           quiet(["git", "branch", "--show-current"], cwd=d)[1] == branch), None)
+                clone = next((d for d in wt_dirs if is_clone(d)), None)
+                wt = clone or next((d for d in wt_dirs if d.is_dir() and
+                                    quiet(["git", "branch", "--show-current"], cwd=d)[1] == branch), None)
                 if not wt:
                     sys.exit(f"lead: {branch} in {also} needs a rebase onto {base}, but no worktree has it checked out")
-                run(["git", "rebase", base], cwd=wt)
+                if clone:
+                    run(["abox", "sh", "-c", 'git fetch --quiet origin && git rebase "origin/$1" "$2"', "sh", base, branch], cwd=wt)
+                    sync_clone(wt)
+                else:
+                    run(["git", "rebase", base], cwd=wt)
             run(["git", "merge", "--ff-only", branch], cwd=also)
             say(f"+ {also}: {ahead} commit(s) from {branch} on {base}")
 
@@ -842,15 +894,13 @@ def cmd_ship(a):
             run(["herdr", "pane", "close", x["pane_id"]], capture=True)
     for wt_name in dict.fromkeys((topic, f"{topic}-review", f"{full}-review", f"fix-{topic}", f"design-{topic}")):
         wt = root / ".claude/worktrees" / wt_name
-        if wt.is_dir():
-            run(["git", "worktree", "remove", str(wt)], cwd=root)
+        remove_checkout(root, wt)
     if also:
         gone = []
         for wt_name in dict.fromkeys((topic, f"{topic}-review", f"{full}-review", f"fix-{topic}")):
             wt = also / ".claude/worktrees" / wt_name
             gone += [root / ".claude/worktrees" / wt_name, wt]
-            if wt.is_dir():
-                run(["git", "worktree", "remove", str(wt)], cwd=also)
+            remove_checkout(also, wt)
         if branch_exists(also, branch):
             run(["git", "branch", "-d", branch], cwd=also)
         revoke_rw(gone)

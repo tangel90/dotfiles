@@ -136,7 +136,7 @@ if [ "$engine" = pi ] && [ "$agent" = repo-lead ]; then
     HERDR_ENV=1 exec "$HOME/.local/bin/hpi" "${ws[@]}" "$name"
 fi
 if [ "$engine" = opencode ]; then
-    top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "hagent: OpenCode workers start in a git repo or worktree" >&2; read -rn1; exit 1; }
+    top=$(abox-git path || git rev-parse --show-toplevel 2>/dev/null) || { echo "hagent: OpenCode workers start in a git repo or worktree" >&2; read -rn1; exit 1; }
     cd "$top"
     mkdir -p .opencode
     jq -n --arg a "$agent" '{default_agent: $a}' > .opencode/opencode.jsonc
@@ -145,8 +145,9 @@ if [ "$engine" = opencode ]; then
     HERDR_ENV=1 exec "$HOME/.local/bin/ha" --host "${ws[@]}" --kind opencode --typed "$name" abox opencode --standalone
 fi
 if [ "$engine" = pi ] || [ "$engine" = hermes ]; then
-    # abox makes the repo writable, or outside one just this folder.
-    top=$(git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
+    # abox makes the repo writable, or outside one just this folder. git
+    # doesn't see a boxed worker's clone, abox-git does.
+    top=$(abox-git path || git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
     HERDR_ENV=1 exec "$HOME/.local/bin/ha" --host "${ws[@]}" --kind "$engine" --typed "$name" abox "$engine"
 fi
 flags=()

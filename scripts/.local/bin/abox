@@ -9,9 +9,11 @@
 # has two parts:
 #
 #   The shared box, the same for every agent: the whole system read-only;
-#   writable only the project (in a git repo the worktree, the repo's git dir
-#   for commits, the main checkout's tickets/ for a worker's report, and
-#   folders the host granted it in ~/.config/abox/rw: `lead start --also`),
+#   writable only the project (a worker's clone and its own Git data, see
+#   abox-git; in any other git repo the worktree and
+#   the repo's git dir, config and hooks included, so git outside runs what a
+#   box plants there), the main checkout's tickets/ for a worker's report,
+#   folders the host granted it in ~/.config/abox/rw (`lead start --also`),
 #   ~/.cache (hmail's mailboxes and npm's cache among them), a scratch folder
 #   (~/.local/tmp/abox, the box's TMPDIR) and a private /tmp. Hidden (an
 #   empty file or folder in their place): the Claude login, SSH keys, the
@@ -63,12 +65,34 @@ hide() {
 
 # --- The shared box -------------------------------------------------------
 
-# The project. In a git repo: the worktree, the shared git dir (commits from
-# a worktree) and the main checkout's tickets/ (a worker's report). Outside
+# A worker's clone (abox-git, homelab H-124): its Git data lives outside the
+# folder, whose .git points to it only in the box. Without its store it must
+# not start: it would be a plain folder, and its commits would go nowhere.
+abox_git=$(dirname "$(readlink -f "$0")")/abox-git
+clones=()
+clone() {   # DIR: DIR, its stores and, for the box's own one, the repo's tickets/
+    local how from to repo
+    rw "$1"
+    while IFS=$'\t' read -r how from to repo; do
+        args+=("$how" "$from" "$to")
+        [ "$1" = "$top" ] && [ -n "$repo" ] && [ -d "$repo/tickets" ] && rw "$repo/tickets"
+    done < <("$abox_git" mounts "$1")
+    clones+=("$1")
+}
+here=$(pwd -P)
+while [ "$here" != / ] && [ ! -e "$here/.git" ]; do here=$(dirname "$here"); done
+if [ -f "$here/.git" ] && grep -q 'see-abox-git$' "$here/.git" && ! "$abox_git" path "$here" >/dev/null; then
+    echo "abox: $here is a worker's clone whose Git data is gone (abox-git)" >&2; exit 1
+fi
+
+# The project. A worker's clone; or in a git repo: the worktree, the shared
+# git dir (commits from a worktree) and the main checkout's tickets/. Outside
 # one: just this folder, but never the home folder or anything above it,
 # which would open all of it. The project comes first among the binds:
 # hermes_guard reads it back from a box's bwrap command line.
-if top=$(git rev-parse --show-toplevel 2>/dev/null); then
+if top=$("$abox_git" path); then
+    clone "$top"
+elif top=$(git rev-parse --show-toplevel 2>/dev/null); then
     common=$(cd "$(git rev-parse --git-common-dir)" && pwd)
     main=$(dirname "$common")
     rw "$top"
@@ -100,8 +124,12 @@ if [ -f "$rw_conf" ]; then
             "$home"/?*) ;;
             *) echo "abox: $rw_conf: $real is outside $home or the home itself, skipped" >&2; continue ;;
         esac
+        if [ "$("$abox_git" path "$real")" = "$real" ]; then clone "$real"; continue; fi
         rw "$real"
-        if git -C "$real" rev-parse --show-toplevel >/dev/null 2>&1; then
+        # A linked worktree from before abox-git brings its repo's git dir. A
+        # folder of a main checkout (the Codex designer's site/) never does:
+        # its commits go to the store that covers the repo's .git.
+        if [ -f "$real/.git" ]; then
             rw "$(cd "$real" && cd "$(git rev-parse --git-common-dir)" && pwd -P)"
         fi
     done < "$rw_conf"
@@ -379,6 +407,11 @@ mkdir -p "$AGENT_BROWSER_PROFILE"
 # never writes the cache unboxed agents install from (npm also checks each
 # package against the lockfile's integrity hash).
 export npm_config_cache=${npm_config_cache:-$HOME/.cache/npm}
+# The worker's commits reach the main checkout through this, outside the box.
+# $$ stays this box's pid, also after the exec below.
+if [ -z "$dry" ] && [ ${#clones[@]} -gt 0 ]; then
+    setsid "$abox_git" watch $$ "${clones[@]}" </dev/null >/dev/null 2>&1 &
+fi
 if [ -n "$dry" ]; then
     printf '%q ' bwrap "${args[@]}" --chdir "$PWD" "$@"; echo
     exit 0
