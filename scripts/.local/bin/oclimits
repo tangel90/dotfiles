@@ -20,6 +20,9 @@
 # time of the query, plus the pay-as-you-go budget (spent, limit, reset),
 # never keys or workspace ids. Each change of a window's percent is also
 # appended to ~/.local/state/oclimits/history.jsonl (see the end).
+#
+# Without a Go subscription the file has no windows and says "go": "none";
+# readers then leave Go out. A failed or signed-out read keeps the old file.
 
 set -euo pipefail
 
@@ -100,8 +103,16 @@ if [ -r "$ph" ]; then
 fi
 
 jq -c --argjson now "$(date +%s)" --argjson budget "$budget" --argjson balance "$balance" --argjson openrouter "$openrouter" '
-    .data.go // empty
-    | {at: $now} + (with_entries(.value |= {percent, limited, resets_at: ((.resetsAt // 0) / 1000 | floor)}))
+    # OpenCode leaves `go` out of a signed-in answer only when the Go usage
+    # request says 403, no subscription; any other failure of that request
+    # fails the whole call, and a signed-out instance answers data: null.
+    (.data | objects
+     | if (.go | type) == "object" then
+           .go | with_entries(.value |= {percent, limited, resets_at: ((.resetsAt // 0) / 1000 | floor)})
+       elif (has("go") | not) and (.workspace.id? | type) == "string" and (.budgets | type) == "array" then
+           {go: "none"}
+       else empty end) as $go
+    | {at: $now} + $go
       + {budget: $budget, balance: $balance}
       + (if $openrouter then {openrouter: $openrouter} else {} end)
 ' <<<"$out" > "$dir/limits.json.tmp" && [ -s "$dir/limits.json.tmp" ] && mv -f "$dir/limits.json.tmp" "$dir/limits.json"
@@ -113,6 +124,6 @@ jq -c --argjson now "$(date +%s)" --argjson budget "$budget" --argjson balance "
 hist="${XDG_STATE_HOME:-$HOME/.local/state}/oclimits/history.jsonl"
 mkdir -p "$(dirname "$hist")"
 key='[.rolling, .weekly, .monthly | .percent, .resets_at]'
-new=$(jq -c "$key" "$dir/limits.json" 2>/dev/null) || exit 0
+new=$(jq -c "select(.go != \"none\") | $key" "$dir/limits.json" 2>/dev/null) && [ -n "$new" ] || exit 0
 old=$( [ -s "$hist" ] && tail -n 1 "$hist" | jq -c "$key" 2>/dev/null || true)
 [ "$new" = "$old" ] || jq -c . "$dir/limits.json" >> "$hist"
