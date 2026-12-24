@@ -1,0 +1,47 @@
+#!/bin/bash
+# sudo install [CONF]: set up or refresh the *.vps names (see vps-names).
+# Run it again after a change to CONF. `sudo install --remove` undoes it.
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "run it with sudo" >&2; exit 1; }
+here=$(dirname "$(readlink -f "$0")")
+units=/etc/systemd/system
+systemctl disable --now vps-names.socket vps-names.service 2>/dev/null || true
+hosts=$(sed '/^# vps-names begin$/,/^# vps-names end$/d' /etc/hosts)
+if [ "${1:-}" = --remove ]; then
+    printf '%s\n' "$hosts" > /etc/hosts
+    rm -f $units/vps-names.{socket,service} /usr/local/lib/vps-names /etc/vps-names.conf
+    systemctl daemon-reload
+    echo "removed"; exit 0
+fi
+conf=${1:-$(getent passwd "${SUDO_USER:?}" | cut -d: -f6)/.config/vps-names.conf}
+apps=$(sed '/^#/d;/^[[:space:]]*$/d' "$conf" | tail -n +2)
+grep -qvE '^[a-z0-9-]+ [0-9]+$' <<<"$apps" && { echo "$conf: want '<name> <port>' lines" >&2; exit 1; }
+# Copies owned by root: a service of the system never runs a file from a home.
+install -m 755 "$here/vps-names" /usr/local/lib/vps-names
+install -m 644 "$conf" /etc/vps-names.conf
+{ printf '%s\n# vps-names begin\n127.0.0.80 vps' "$hosts"
+  while read -r name _; do printf ' %s.vps' "$name"; done <<<"$apps"
+  printf '\n# vps-names end\n'; } > /etc/hosts
+{ printf '[Unit]\nDescription=Short names for the VPS apps\n\n[Socket]\nListenStream=127.0.0.80:80\n'
+  awk '$2 != 80 {print $2}' <<<"$apps" | sort -un | sed 's/^/ListenStream=127.0.0.80:/'
+  printf '\n[Install]\nWantedBy=sockets.target\n'; } > $units/vps-names.socket
+cat > $units/vps-names.service <<U
+[Unit]
+Description=Redirect the *.vps names to the VPS
+Requires=vps-names.socket
+
+[Service]
+ExecStart=/usr/local/lib/vps-names /etc/vps-names.conf
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+MemoryMax=64M
+U
+systemctl daemon-reload
+systemctl enable --now vps-names.socket
+echo "names:"; sed 's/^\([^ ]*\) .*/  http:\/\/\1.vps/' <<<"$apps"
