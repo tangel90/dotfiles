@@ -119,6 +119,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "^(startup|resume|clear|compact|fork)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -f '/home/factory/.claude/hooks/herdr-agent-state.sh' ] || bash '/home/factory/.claude/hooks/herdr-agent-state.sh' session",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "WorktreeCreate": [
@@ -173,6 +183,7 @@
     "network": {
       "allowUnixSockets": [
         "/home/thomas/.config/herdr/herdr.sock",
+        "/home/factory/.config/herdr/herdr.sock",
         "/home/corni/.config/herdr/herdr.sock"
       ]
     },
