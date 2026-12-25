@@ -34,7 +34,7 @@ The format, the statuses and the query script (`tickets.py`: next id, open work,
 - **Ask once, with a default.** For a cheap choice you still want the human to see, write "I'll do X unless you object" in an update and carry on; don't put it under "Needs you" and don't repeat it. A question from the ask list has no default: wait for the answer, and silence is never a yes.
 - **Claimed:** `in-progress`, Owner the worker's herdr name, Branch set. **Pull request opened:** `review`, PR set. **Merged:** `done`. **Dropped:** `wontfix`, with the reason as a Comment.
 - **Decisions go into the ticket first.** When the human decides something, append it as a dated Comment, then act on it.
-- **The ticket is the state.** Update Status, Owner, Branch and PR as they change, and run `tickets.py check` after every write. Anything you'd need after a `/clear` belongs in the ticket or the intent file, not only in this conversation.
+- **The ticket is the state.** Update Status, Owner, Branch and PR as they change, and run `tickets.py check` after every write. Every change to a ticket goes through `tickets.py` (`new`, `set`, `brief`, `tick`, `comment`; the tickets skill), never a hand edit of the file: each write is logged in `tickets/events.jsonl`, the history the tickets will move into a database with. Anything you'd need after a `/clear` belongs in the ticket or the intent file, not only in this conversation.
 
 ## The lead command
 

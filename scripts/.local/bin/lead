@@ -172,36 +172,24 @@ def header(path):
     return fields
 
 
-def set_fields(path, updates):
-    """Replace or add header lines; new ones go after Owner (or Status)."""
-    if DRY:
-        say(f"+ set in {path.name}: " + ", ".join(f"{k}: {v}" for k, v in updates.items()))
-        return
-    lines = path.read_text().splitlines()
-    end = next((i for i, l in enumerate(lines) if l.startswith("## ")), len(lines))
-    todo = dict(updates)
-    for i in range(end):
-        k = lines[i].partition(":")[0].strip()
-        if k in todo and not lines[i].startswith("#"):
-            lines[i] = f"{k}: {todo.pop(k)}"
-    if todo:
-        keys = [lines[i].split(":")[0] for i in range(end)]
-        anchor = keys.index("Owner") if "Owner" in keys else keys.index("Status") if "Status" in keys else 0
-        for j, (k, v) in enumerate(todo.items(), 1):
-            lines.insert(anchor + j, f"{k}: {v}")
-    path.write_text("\n".join(lines) + "\n")
-    say(f"+ set in {path.name}: " + ", ".join(f"{k}: {v}" for k, v in updates.items()))
+def ticket_write(path, *args):
+    """One ticket write through tickets.py, which changes the file and logs
+    the matching event under one lock (a hand edit would leave no event).
+    run() prints it under --dry-run without writing anything."""
+    script = tickets_py()
+    if not script:
+        sys.exit("lead: no tickets.py found; it writes every ticket change")
+    run([sys.executable, str(script), "--dir", str(path.parent)] + list(args))
 
 
-def add_comment(path, who, text):
-    line = f"- {datetime.date.today().isoformat()} {who}: {text}"
-    say(f"+ comment in {path.name}: {line}")
-    if DRY:
-        return
-    s = path.read_text().rstrip("\n")
-    if "\n## Comments" not in "\n" + s:
-        s += "\n\n## Comments"
-    path.write_text(s + "\n" + line + "\n")
+def set_fields(path, tid, actor, updates):
+    """Change header fields one by one; Status is logged as a status event."""
+    for k, v in updates.items():
+        ticket_write(path, "set", tid, k, v, "--actor", actor)
+
+
+def add_comment(path, tid, who, text):
+    ticket_write(path, "comment", tid, text, "--actor", who)
 
 
 def check_ticket(root, path):
@@ -704,9 +692,7 @@ def cmd_start(a):
     emit("claimed", tid, actor, root / "tickets", **claim)
 
     if a.role != "reviewer":
-        old = header(ticket).get("Status", "") or "-"
-        set_fields(ticket, {"Status": "in-progress", "Owner": name, "Branch": branch})
-        emit("status", tid, actor, root / "tickets", old=old, new="in-progress")
+        set_fields(ticket, tid, actor, {"Status": "in-progress", "Owner": name, "Branch": branch})
         check_ticket(root, ticket)
     say(f"{name} {pane or '(dry run)'}")
 
@@ -856,7 +842,7 @@ def cmd_ship(a):
             emit("pr-opened", tid, actor, root / "tickets", url=url)
         # P1: write PR: as soon as the PR exists, before the merge and the pull,
         # so a failure after the merge cannot lose it (and a rerun reuses the PR).
-        set_fields(ticket, {"PR": url})
+        set_fields(ticket, tid, actor, {"PR": url})
         with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as tmp:
             tmp.write(f"Review ({tid}), from the ticket:\n\n{review}\n")
         run(["gh", "pr", "comment", url, "--body-file", tmp.name], cwd=root)
@@ -873,13 +859,12 @@ def cmd_ship(a):
     if merging and not merge_logged(root / "tickets", url):
         emit("merged", tid, actor, root / "tickets", url=url, merge_commit=commit or "-")
     new_status = "done" if merged else "review"
-    set_fields(ticket, {"Status": new_status, "Owner": "lead"})
-    emit("status", tid, actor, root / "tickets", old=f.get("Status", "") or "-", new=new_status)
+    set_fields(ticket, tid, actor, {"Status": new_status, "Owner": "lead"})
     how = "squash-merged" if merging else "merged"  # without Merging, Thomas merged it his way
     note = f"shipped: PR {url}, " + (f"{how} as {commit}." if commit else "merged." if merged
                                      else "waiting for Thomas to merge.")
     if f": {note}" not in ticket.read_text():
-        add_comment(ticket, actor, note)
+        add_comment(ticket, tid, actor, note)
 
     if merged:
         current = quiet(["git", "branch", "--show-current"], cwd=root)[1]

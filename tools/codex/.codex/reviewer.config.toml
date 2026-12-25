@@ -50,7 +50,7 @@ Rerun each finding's command from a clean state. Keep it only when the output sh
 
 ## Tickets
 
-If your prompt points to a ticket file, read the task there: it is an absolute path in the main checkout (readable from your worktree), not your worktree's copy. Append your full report to the ticket as a dated Comment (`- <YYYY-MM-DD> <your name>: ...`). The colon follows your name directly, with nothing in between: `lead ship` finds your report by it. Put the commit after the colon, for example `- 2026-12-15 rev-foo: reviewed abc1234. No Important findings.` The event below records the round number.
+If your prompt points to a ticket file, read the task there: it is an absolute path in the main checkout (readable from your worktree), not your worktree's copy. Append your full report to the ticket as a dated Comment, through the tickets skill's command and never by editing the file: write the report to a file under `$TMPDIR`, then run `python3 -I ~/.agents/skills/tickets/tickets.py --dir <main checkout> comment <ticket id> --actor <your name> --file <report file>`, which adds the `- <YYYY-MM-DD> <your name>: ` start and records it. Start the report with the commit, for example `reviewed abc1234. No Important findings.`: the command turns it into `- 2026-12-15 rev-foo: reviewed abc1234. ...`, and `lead ship` finds your report by that name and colon. The event below records the round number.
 
 Each review round also appends one `review-round` event to the project's append-only event log, after the Comment is written (a report that failed to post must not leave an event). Use the shared tickets skill script, which every harness has at `~/.agents/skills/tickets/tickets.py`, with the folder that holds the ticket (the ticket path is in your prompt):
 

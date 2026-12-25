@@ -8,11 +8,22 @@
   tickets.py next-id [--prefix P]         next free id, e.g. RDS-012
   tickets.py event EVENT TICKET ACTOR [k=v ...] [--validate]   append one validated line to events.jsonl
   tickets.py status ID NEW [--actor NAME] change a ticket's Status and record the transition
-  tickets.py check                        format problems (missing fields, unknown blockers, bad events.jsonl, ...)
+  tickets.py new --title T [--prefix P] [--field K=V ...] [--brief-file F | --body-file F] [--actor NAME]
+                                          write a new ticket and record it
+  tickets.py set ID FIELD VALUE [--actor NAME]       change one header field (Status included)
+  tickets.py comment ID [TEXT | --file F] [--actor NAME]   append a dated Comment
+  tickets.py brief ID --file F [--actor NAME]        replace the ## Brief section
+  tickets.py tick ID N [--actor NAME]     tick the Nth checkbox (- [ ]) in the Brief
+  tickets.py snapshot [ID ...] [--actor NAME]        record a ticket's whole text as the start of its history
+  tickets.py replay ID                    print the ticket rebuilt from events.jsonl
+  tickets.py check                        format problems (missing fields, unknown blockers, bad events.jsonl,
+                                          tickets changed without an event, ...)
 
-Queries are read-only; event appends one line to tickets/events.jsonl, status
-edits a ticket file. All find the tickets/ folder by walking up from the
-current directory (or --dir).
+Queries are read-only. Every write goes through a command that changes the
+ticket file and appends the matching line to tickets/events.jsonl under one
+lock, so the log holds each ticket's full history and replay can rebuild it
+(the base for moving tickets into a database later). All find the tickets/
+folder by walking up from the current directory (or --dir).
 """
 import argparse
 import contextlib
@@ -38,7 +49,17 @@ EVENTS = {
     "pr-opened": ("url",),
     "merged": ("url", "merge_commit"),
     "status": ("old", "new"),
+    # v2: every write through tickets.py. created/snapshot carry the whole
+    # file text (the start of a ticket's history); field, comment and brief
+    # are the deltas replay applies on top, with the same functions the
+    # commands use.
+    "created": ("title", "text"),
+    "snapshot": ("text",),
+    "field": ("field", "old", "new"),
+    "comment": ("text",),
+    "brief": ("text",),
 }
+EMPTY_OK = {("field", "old")}  # a field that didn't exist before
 EVENT_COMMON = ("ts", "ticket", "event", "actor")
 EVENT_INT = {"round", "important", "nit"}  # round >= 1, important/nit >= 0
 VERDICTS = {"approved", "changes-requested"}
@@ -136,7 +157,7 @@ def event_problems(obj):
     if extra:
         probs.append("unknown key(s) " + ", ".join(sorted(extra)))
     for k in EVENTS[ev]:
-        if k not in obj or obj[k] == "" or obj[k] is None:
+        if k not in obj or obj[k] is None or (obj[k] == "" and (ev, k) not in EMPTY_OK):
             probs.append(f"missing {k}")
     for k in EVENT_INT & set(EVENTS[ev]):
         v = obj.get(k)
@@ -151,6 +172,8 @@ def event_problems(obj):
             want = "changes-requested" if imp else "approved"
             if verdict != want:
                 probs.append(f"important={imp} goes with verdict {want}, not {verdict}")
+    if ev == "field" and obj.get("field") not in FIELDS:
+        probs.append(f"field {obj.get('field')!r} not one of {', '.join(FIELDS)}")
     if ev == "status":
         if obj.get("new") not in STATUSES:
             probs.append(f"new {obj.get('new')!r} not one of {', '.join(STATUSES)}")
@@ -191,9 +214,11 @@ def next_round(d, ticket):
     return top + 1
 
 
-def build_event(d, event, ticket, actor, pairs):
+def build_event(d, event, ticket, actor, pairs, payload_obj=None):
     """Parse, normalise and validate one event; return (obj, json_line).
-    Exits on bad input, before anything is written."""
+    pairs are key=value strings from the command line; payload_obj is a dict
+    from the write commands (text may span lines). Exits on bad input,
+    before anything is written."""
     canonical = norm_id(ticket, None)
     if canonical is None or canonical != ticket:
         sys.exit(f"event: {ticket!r} is not a canonical ticket id like AW-2 "
@@ -215,6 +240,10 @@ def build_event(d, event, ticket, actor, pairs):
                 v = int(v)
             except ValueError:
                 sys.exit(f"event: {k} must be an integer, got {v!r}")
+        payload[k] = v
+    for k, v in (payload_obj or {}).items():
+        if k not in EVENTS[event]:
+            sys.exit(f"event: unknown key {k!r} for {event}")
         payload[k] = v
     if event == "review-round" and "round" not in payload:
         payload["round"] = next_round(d, canonical)
@@ -256,36 +285,294 @@ def append_event(d, event, ticket, actor, pairs, validate=False):
     print(line)
 
 
+def today():
+    return datetime.date.today().isoformat()
+
+
+def header_end(lines):
+    return next((i for i, l in enumerate(lines) if l.startswith("## ")), len(lines))
+
+
+def field_index(lines, end, field):
+    for i in range(end):
+        k, sep, _ = lines[i].partition(":")
+        if sep and not k.startswith("#") and k.strip().strip("*") == field:
+            return i
+    return None
+
+
+def field_value(text, field):
+    lines = text.splitlines(keepends=True)
+    i = field_index(lines, header_end(lines), field)
+    return None if i is None else lines[i].partition(":")[2].strip().strip("*").strip()
+
+
+def apply_field(text, field, value):
+    """Set one header line; a missing one goes after the last header field
+    that comes before it in FIELDS, else after the title. Every other byte
+    stays as it was, line endings included."""
+    lines = text.splitlines(keepends=True)
+    end = header_end(lines)
+    i = field_index(lines, end, field)
+    if i is not None:
+        ending = lines[i][len(lines[i].rstrip("\r\n")):] or "\n"
+        lines[i] = f"{field}: {value}{ending}"
+        return "".join(lines)
+    before = FIELDS[:FIELDS.index(field)]
+    at = None
+    for j in range(end):
+        k = lines[j].partition(":")[0].strip().strip("*")
+        if k in before:
+            at = j
+    if at is None:
+        at = next((j for j in range(end) if lines[j].startswith("# ")), -1)
+    if at >= 0 and not lines[at].endswith("\n"):
+        lines[at] += "\n"
+    lines.insert(at + 1, f"{field}: {value}\n")
+    return "".join(lines)
+
+
+def apply_comment(text, block):
+    """Append one Comment block at the end, opening ## Comments if needed."""
+    s = text if text.endswith("\n") else text + "\n"
+    if not re.search(r"(?m)^## Comments\s*$", s):
+        s += "\n## Comments\n\n"
+    return s + block + "\n"
+
+
+def apply_brief(text, body):
+    """Replace the ## Brief section's body, or add the section before
+    ## Comments (or at the end)."""
+    lines = text.splitlines(keepends=True)
+    new = ["## Brief\n", "\n"] + [l + "\n" for l in body.strip("\n").split("\n")] + ["\n"]
+    start = next((i for i, l in enumerate(lines) if l.rstrip() == "## Brief"), None)
+    if start is not None:
+        stop = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+        if stop == len(lines):
+            new = new[:-1]
+        return "".join(lines[:start] + new + lines[stop:])
+    at = next((i for i, l in enumerate(lines) if l.rstrip() == "## Comments"), None)
+    if at is None:
+        s = "".join(lines)
+        return (s if s.endswith("\n") else s + "\n") + "\n" + "".join(new[:-1])
+    return "".join(lines[:at] + new + lines[at:])
+
+
+def comment_block(actor, text):
+    """`- <date> <actor>: <text>`, further lines indented by two spaces."""
+    rows = text.strip("\n").split("\n")
+    out = [f"- {today()} {actor}: {rows[0]}"] + [("  " + r) if r.strip() else "" for r in rows[1:]]
+    return "\n".join(out)
+
+
+def find_one(d, tid):
+    canonical = norm_id(tid, None) or tid
+    hits = [t for t in load(d) if t["id"] == canonical]
+    if len(hits) != 1:
+        sys.exit(f"expected one ticket for {tid}, found {len(hits)}")
+    return canonical, hits[0]["path"]
+
+
+def write(d, path, text, event, canonical, actor, payload):
+    """Validate the event first, then write the file and append the line,
+    all inside log_lock, so a refused event changes nothing."""
+    obj, line = build_event(d, event, canonical, actor, [], payload)
+    path.write_text(text, encoding="utf-8")
+    write_event_line(d, line)
+    return obj
+
+
 def cmd_status(d, tid, new, actor):
-    """The Brief's status helper: change the Status: line and record the
-    transition in one path, so a hand edit of Status is never left unlogged."""
+    """Change the Status: line and record the transition in one path, so a
+    hand edit of Status is never left unlogged."""
     canonical = norm_id(tid, None)
     if canonical is None or canonical != tid:
         sys.exit(f"status: {tid!r} is not a canonical ticket id like AW-2")
-    hits = [t for t in load(d) if t["id"] == canonical]
-    if len(hits) != 1:
-        sys.exit(f"status: expected one ticket for {canonical}, found {len(hits)}")
-    path = hits[0]["path"]
-    # Bytes, with each line's own ending kept: only the Status line changes.
-    lines = path.read_bytes().splitlines(keepends=True)
-    end = next((i for i, l in enumerate(lines) if l.startswith(b"## ")), len(lines))
-    idx = old = None
-    for i in range(end):
-        k, sep, v = lines[i].decode("utf-8").partition(":")
-        if sep and not k.startswith("#") and k.strip() == "Status":
-            idx, old = i, v.strip()
-            break
-    if idx is None:
+    canonical, path = find_one(d, canonical)
+    text = path.read_text(encoding="utf-8")
+    old = field_value(text, "Status")
+    if old is None:
         sys.exit(f"status: {path.name} has no Status: line")
     if old == new:
         print(f"status: {path.name} already {new}; nothing to do")
         return
-    obj, line = build_event(d, "status", canonical, actor, [f"old={old}", f"new={new}"])
-    ending = lines[idx][len(lines[idx].rstrip(b"\r\n")):]
-    lines[idx] = f"Status: {new}".encode() + ending
-    path.write_bytes(b"".join(lines))
-    write_event_line(d, line)
+    write(d, path, apply_field(text, "Status", new), "status", canonical, actor, {"old": old, "new": new})
     print(f"status: {path.name} {old} -> {new}")
+
+
+def cmd_set(d, tid, field, value, actor):
+    if field not in FIELDS:
+        sys.exit(f"set: {field!r} is not a header field ({', '.join(FIELDS)})")
+    value = value.strip()
+    if not value or "\n" in value:
+        sys.exit("set: the value must be one non-empty line (use - for none)")
+    if field == "Status":
+        if value not in STATUSES:
+            sys.exit(f"set: Status {value!r} not one of {', '.join(STATUSES)}")
+        return cmd_status(d, norm_id(tid, None) or tid, value, actor)
+    canonical, path = find_one(d, tid)
+    text = path.read_text(encoding="utf-8")
+    old = field_value(text, field)
+    if old == value:
+        print(f"set: {path.name} {field} already {value}; nothing to do")
+        return
+    write(d, path, apply_field(text, field, value), "field", canonical, actor,
+          {"field": field, "old": old or "", "new": value})
+    print(f"set: {path.name} {field}: {value}")
+
+
+def cmd_comment(d, tid, text, actor):
+    if not text.strip():
+        sys.exit("comment: empty text")
+    canonical, path = find_one(d, tid)
+    block = comment_block(actor, text)
+    write(d, path, apply_comment(path.read_text(encoding="utf-8"), block), "comment", canonical, actor, {"text": block})
+    print(f"comment: {path.name}: {block.splitlines()[0][:100]}")
+
+
+def cmd_brief(d, tid, body, actor):
+    if not body.strip():
+        sys.exit("brief: empty text")
+    canonical, path = find_one(d, tid)
+    body = body.strip("\n")
+    write(d, path, apply_brief(path.read_text(encoding="utf-8"), body), "brief", canonical, actor, {"text": body})
+    print(f"brief: {path.name}: Brief replaced")
+
+
+def brief_body(text):
+    lines = text.splitlines()
+    start = next((i for i, l in enumerate(lines) if l.rstrip() == "## Brief"), None)
+    if start is None:
+        return None
+    stop = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    return "\n".join(lines[start + 1:stop]).strip("\n")
+
+
+def cmd_tick(d, tid, n, actor):
+    canonical, path = find_one(d, tid)
+    body = brief_body(path.read_text(encoding="utf-8"))
+    if body is None:
+        sys.exit(f"tick: {path.name} has no ## Brief section")
+    rows = body.split("\n")
+    boxes = [i for i, r in enumerate(rows) if re.match(r"^\s*- \[[ xX]\] ", r)]
+    if not 1 <= n <= len(boxes):
+        sys.exit(f"tick: the Brief has {len(boxes)} checkbox(es); {n} is out of range")
+    i = boxes[n - 1]
+    if re.match(r"^\s*- \[[xX]\] ", rows[i]):
+        print(f"tick: box {n} is already ticked")
+        return
+    rows[i] = rows[i].replace("- [ ] ", "- [x] ", 1)
+    cmd_brief(d, canonical, "\n".join(rows), actor)
+
+
+def slugify(title):
+    s = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    return "-".join(s.split("-")[:6]) or "ticket"
+
+
+def cmd_new(d, prefix, title, pairs, brief, actor, body=""):
+    title = title.strip()
+    if not title or "\n" in title:
+        sys.exit("new: the title must be one non-empty line")
+    fields = {"Status": "needs-triage", "Owner": "-"}
+    for p in pairs:
+        k, sep, v = p.partition("=")
+        k, v = k.strip(), v.strip()
+        if not sep or k not in FIELDS or not v or "\n" in v:
+            sys.exit(f"new: --field {p!r} must be FIELD=value with FIELD one of {', '.join(FIELDS)}")
+        fields[k] = v
+    if fields["Status"] not in STATUSES:
+        sys.exit(f"new: Status {fields['Status']!r} not one of {', '.join(STATUSES)}")
+    if fields["Status"] in ("needs-triage", "needs-info") and "Why" not in fields:
+        sys.exit("new: a needs-triage or needs-info ticket needs --field Why=... (what the human gets)")
+    if brief and body:
+        sys.exit("new: give --brief-file or --body-file, not both")
+    if body and not re.search(r"(?m)^## ", body):
+        sys.exit("new: --body-file holds whole sections, each starting with '## '")
+    if fields["Status"] == "ready-for-agent" and not brief and not re.search(r"(?m)^## Brief\s*$", body):
+        sys.exit("new: a ready-for-agent ticket needs --brief-file, or a ## Brief in --body-file")
+    local = [t for t in load(d) if t["file_ok"] and not t["id"].startswith("JIRA-")]
+    prefixes = sorted({t["id"].split("-")[0] for t in local})
+    p = (prefix or (prefixes[0] if len(prefixes) == 1 else "")).upper()
+    if not p:
+        sys.exit("new: no tickets yet (or several prefixes): pass --prefix")
+    n = max([int(t["id"].rsplit("-", 1)[1]) for t in local if t["id"].startswith(p + "-")] or [0]) + 1
+    label, canonical = f"{p}-{n:03d}", f"{p}-{n}"
+    path = d / f"{label}-{slugify(title)}.md"
+    lines = [f"# {label}: {title}", ""] + [f"{k}: {fields[k]}" for k in FIELDS if k in fields]
+    text = "\n".join(lines) + "\n"
+    if brief:
+        text = apply_brief(text, brief)
+    if body:
+        text += "\n" + body.strip("\n") + "\n"
+    text = (text if text.endswith("\n\n") else text + "\n") + "## Comments\n\n"
+    obj, line = build_event(d, "created", canonical, actor, [], {"title": title, "text": text})
+    with path.open("x", encoding="utf-8") as f:
+        f.write(text)
+    write_event_line(d, line)
+    print(path)
+
+
+def read_events(d):
+    path = d / "events.jsonl"
+    out = []
+    for raw in path.read_text(encoding="utf-8").split("\n") if path.is_file() else []:
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("ticket"), str):
+            out.append(obj)
+    return out
+
+
+def replay(events):
+    """A ticket's text rebuilt from its events: the last created or snapshot
+    line, then every field, status, comment and brief line after it. None
+    when the log holds no start for it."""
+    text = None
+    for e in events:
+        ev = e.get("event")
+        if ev in ("created", "snapshot"):
+            text = e.get("text")
+        elif text is None:
+            continue
+        elif ev == "field":
+            text = apply_field(text, e["field"], e["new"])
+        elif ev == "status":
+            text = apply_field(text, "Status", e["new"])
+        elif ev == "comment":
+            text = apply_comment(text, e["text"])
+        elif ev == "brief":
+            text = apply_brief(text, e["text"])
+    return text
+
+
+def by_ticket(events):
+    out = {}
+    for e in events:
+        out.setdefault(e["ticket"], []).append(e)
+    return out
+
+
+def cmd_snapshot(d, ids, actor):
+    """Record the whole text of tickets whose history has no start yet (all
+    of them, or the IDs given, which are re-recorded even if they have one:
+    that accepts a hand edit as the new start)."""
+    logged = by_ticket(read_events(d))
+    n = 0
+    for t in load(d):
+        if not t["file_ok"]:
+            continue
+        if ids:
+            if t["id"] not in ids:
+                continue
+        elif any(e.get("event") in ("created", "snapshot") for e in logged.get(t["id"], [])):
+            continue
+        obj, line = build_event(d, "snapshot", t["id"], actor, [], {"text": t["path"].read_text(encoding="utf-8")})
+        write_event_line(d, line)
+        n += 1
+    print(f"snapshot: {n} ticket(s) recorded")
 
 
 def main():
@@ -314,6 +601,36 @@ def main():
     st.add_argument("id", help="canonical ticket id, e.g. AW-2")
     st.add_argument("new", choices=STATUSES)
     st.add_argument("--actor", default="lead", help="who records the transition (default: lead)")
+    nw = sub.add_parser("new", help="write a new ticket and record it")
+    nw.add_argument("--title", required=True)
+    nw.add_argument("--prefix")
+    nw.add_argument("--field", action="append", default=[], metavar="FIELD=VALUE")
+    nw.add_argument("--brief-file", type=Path)
+    nw.add_argument("--body-file", type=Path, help="whole sections (## Problem, ## Brief, ...) above ## Comments")
+    nw.add_argument("--actor", default="lead")
+    se = sub.add_parser("set", help="change one header field and record it")
+    se.add_argument("id")
+    se.add_argument("field", choices=FIELDS)
+    se.add_argument("value")
+    se.add_argument("--actor", default="lead")
+    co = sub.add_parser("comment", help="append a dated Comment and record it")
+    co.add_argument("id")
+    co.add_argument("text", nargs="?")
+    co.add_argument("--file", type=Path, help="read the comment from a file ('-' for stdin)")
+    co.add_argument("--actor", default="lead")
+    br = sub.add_parser("brief", help="replace the ## Brief section and record it")
+    br.add_argument("id")
+    br.add_argument("--file", type=Path, required=True, help="the new Brief ('-' for stdin)")
+    br.add_argument("--actor", default="lead")
+    sn = sub.add_parser("snapshot", help="record tickets' whole text as the start of their history")
+    sn.add_argument("ids", nargs="*")
+    sn.add_argument("--actor", default="lead")
+    tk = sub.add_parser("tick", help="tick the Nth checkbox in the Brief and record it")
+    tk.add_argument("id")
+    tk.add_argument("n", type=int)
+    tk.add_argument("--actor", default="lead")
+    rp = sub.add_parser("replay", help="print a ticket rebuilt from events.jsonl")
+    rp.add_argument("id")
     sub.add_parser("check")
     a = ap.parse_args()
 
@@ -329,6 +646,36 @@ def main():
     if a.cmd == "status":
         with log_lock(d):
             cmd_status(d, a.id, a.new, a.actor)
+        return
+
+    def text_of(f, inline=None):
+        if f is None:
+            return inline or ""
+        return sys.stdin.read() if str(f) == "-" else f.read_text(encoding="utf-8")
+
+    if a.cmd in ("new", "set", "comment", "brief", "tick", "snapshot"):
+        with log_lock(d):
+            if a.cmd == "new":
+                cmd_new(d, a.prefix, a.title, a.field, text_of(a.brief_file) if a.brief_file else "", a.actor,
+                        text_of(a.body_file) if a.body_file else "")
+            elif a.cmd == "set":
+                cmd_set(d, a.id, a.field, a.value, a.actor)
+            elif a.cmd == "comment":
+                if (a.text is None) == (a.file is None):
+                    sys.exit("comment: give the text or --file (one of them)")
+                cmd_comment(d, a.id, text_of(a.file, a.text), a.actor)
+            elif a.cmd == "brief":
+                cmd_brief(d, a.id, text_of(a.file), a.actor)
+            elif a.cmd == "tick":
+                cmd_tick(d, a.id, a.n, a.actor)
+            else:
+                cmd_snapshot(d, {norm_id(i, None) or i for i in a.ids}, a.actor)
+        return
+    if a.cmd == "replay":
+        text = replay(by_ticket(read_events(d)).get(norm_id(a.id, None) or a.id, []))
+        if text is None:
+            sys.exit(f"replay: no created or snapshot event for {a.id}")
+        print(text, end="")
         return
     ts = load(d)
     by_id = {t["id"]: t for t in ts}
@@ -423,6 +770,16 @@ def main():
                 for p in event_problems(obj):
                     print(f"events.jsonl: line {n}: {p}")
                     bad += 1
+        # Drift: a ticket whose history has a start but whose file differs
+        # from the replay was changed by hand. A warning, not a failure, so
+        # lead's check of its own ticket still passes; `snapshot ID` accepts
+        # the hand edit as the new start.
+        logged = by_ticket(read_events(d))
+        for t in ts:
+            want = replay(logged.get(t["id"], []))
+            if want is not None and want != t["path"].read_text(encoding="utf-8"):
+                print(f"warning: {t['path'].name}: changed without an event (hand edit?); "
+                      f"record it with: tickets.py snapshot {t['id']}")
         sys.exit(1 if bad else 0)
 
 

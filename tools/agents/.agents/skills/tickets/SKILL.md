@@ -21,7 +21,18 @@ Each piece of work is one ticket file in the project's `tickets/` folder: a hub 
 | id for a new ticket | `tickets.py next-id` (first ticket of a project: `--prefix RDS`) |
 | format problems | `tickets.py check` (run after every write) |
 
-Two commands also **write**: `tickets.py event ...` appends one event line, and `tickets.py status ID NEW` changes a Status and records the transition in one path. Both are described in the Event log section below.
+**Every write goes through `tickets.py`**, never a hand edit: each command changes the file and appends the matching line to `events.jsonl` under one lock, so the log holds every ticket's whole history. That is what lets the tickets move into a database later (Kata, or SQLite behind `tickets.py`) without the agents' commands changing.
+
+| change | command |
+|---|---|
+| new ticket | `tickets.py new --title "..." --field Why="..." --field Cost="..." [--field Decide=...] [--field Status=ready-for-agent --brief-file F] [--prefix RDS]` (prints the path) |
+| a header field, Status included | `tickets.py set RDS-7 Owner core-worker --actor <you>` |
+| a Comment | `tickets.py comment RDS-7 --actor <you> "text"`, or `--file report.md` (`-` for stdin) for a long one |
+| the Brief | `tickets.py brief RDS-7 --file brief.md --actor <you>` (replaces the section) |
+| tick a Brief checkbox | `tickets.py tick RDS-7 2 --actor <you>` (the 2nd `- [ ]` in the Brief) |
+| Status, the short form | `tickets.py status RDS-7 review --actor <you>` |
+
+Run them with `python3 -I ~/.agents/skills/tickets/tickets.py --dir <folder with tickets/>`. `--actor` is your herdr name, or `lead`. `check` warns about a ticket that changed without an event (`changed without an event`); if the hand edit is right, `tickets.py snapshot RDS-7` records the ticket as it is now. `tickets.py replay RDS-7` prints a ticket rebuilt from the log.
 
 ## File
 
@@ -85,10 +96,10 @@ Write these three lines with the unslop skill: plain words, the concrete situati
 
 ## Lifecycle
 
-- **Create**: `next-id`, write the file, `check`. New requests start at `needs-triage` (the triage skill moves them on); a lead's own follow-up within a goal the human already agreed to, for a choice that's cheap to undo, and the small bugs and nits a repo-lead decides itself may start at `ready-for-agent`; tickets from an approved breakdown (to-tickets skill) start at `ready-for-agent` or `ready-for-human`.
-- **Claim**: set `Owner:` to the worker and `Status: in-progress`, and save, before any work starts.
-- **Comment**: append to `## Comments` as `- YYYY-MM-DD <who>: <text>`, newest last. Earlier comments stay as written; a correction is a new comment.
-- **Progress**: tick acceptance criteria in the Brief as they are met and verified; `Status: review` when it's handed to review, with Branch and PR filled in.
+- **Create**: `tickets.py new`, then `check`. New requests start at `needs-triage` (the triage skill moves them on); a lead's own follow-up within a goal the human already agreed to, for a choice that's cheap to undo, and the small bugs and nits a repo-lead decides itself may start at `ready-for-agent`; tickets from an approved breakdown (to-tickets skill) start at `ready-for-agent` or `ready-for-human`.
+- **Claim**: `set` `Owner` to the worker and `Status` to `in-progress`, before any work starts (`lead start` does it).
+- **Comment**: `tickets.py comment`, which appends to `## Comments` as `- YYYY-MM-DD <who>: <text>`, newest last. Earlier comments stay as written; a correction is a new comment.
+- **Progress**: `tickets.py tick` the acceptance criteria in the Brief as they are met and verified; `Status: review` when it's handed to review, with Branch and PR filled in.
 - **Close**: `Status: done` plus a comment naming the commits (`dbt-core 285b8ca`) or the merged PR, and what was deployed where. A closed ticket stays in the folder: the folder is the history.
 - **Split or merge**: new tickets for the parts, a comment on the old one pointing to them, old one `wontfix`.
 
@@ -109,7 +120,19 @@ v1 events and their payload fields:
 | `review-round` | the reviewer, alongside its report | `round` (auto-numbered when omitted), `commit`, `important` (>= 0), `nit` (>= 0), `verdict` (`approved` or `changes-requested`) |
 | `pr-opened` | `lead ship` | `url` |
 | `merged` | `lead ship`, only when it merged here | `url`, `merge_commit` |
-| `status` | `lead start` / `lead ship` on a Status change | `old`, `new` |
+| `status` | `tickets.py status`, or `set ... Status` | `old`, `new` |
+
+v2 events, written by the write commands (`tickets.py event` can't write them by hand):
+
+| event | written by | payload |
+|---|---|---|
+| `created` | `tickets.py new` | `title`, `text` (the whole new file) |
+| `snapshot` | `tickets.py snapshot` | `text`: the whole file, as the start of a history (a ticket older than the log, or a hand edit accepted) |
+| `field` | `tickets.py set`, for any header field but Status | `field`, `old` (empty when the line is new), `new` |
+| `comment` | `tickets.py comment` | `text`: the block exactly as appended, `- <date> <who>: ...` |
+| `brief` | `tickets.py brief`, `tickets.py tick` | `text`: the Brief section's new body |
+
+A ticket's text is its last `created` or `snapshot` line with every `field`, `status`, `comment` and `brief` line after it applied in order, by the same functions the commands use, so `replay` gives back the file byte for byte.
 
 Append with `tickets.py event EVENT TICKET ACTOR k=v ...`, which validates one line and refuses a malformed one (so no half-written event), e.g. a review round:
 
@@ -121,10 +144,10 @@ For a Status change outside `lead`, use the Brief's status helper, which edits t
 
     python3 -I ~/.agents/skills/tickets/tickets.py --dir <tickets-folder> status AW-2 review --actor core-worker
 
-`lead start`, `lead ship` and the reviewer call `event` themselves, and `lead` records its Status transitions. Each event is appended after the step it describes succeeds; `--dry-run` prints the event commands and writes nothing. A `merged` event's `merge_commit` is the short sha of the pull request's own merge commit, asked of GitHub right after the merge (`-` only if that lookup fails). `lead ship` writes it, the Status and the Comment before its `git pull`, so a failing pull cannot lose them, and a rerun on a merged pull request adds only what is missing. `tickets.py check` ignores events.jsonl as a ticket (it globs `*.md`) but validates every line of it. No-op status transitions (old == new) write nothing. A direct hand edit of a ticket's `Status:` line is not logged — use `tickets.py status`.
+`lead start`, `lead ship` and the reviewer call `event` themselves, and `lead` makes its Status, Owner, Branch, PR and Comment changes through `set` and `comment`. Each event is appended after the step it describes succeeds; `--dry-run` prints the event commands and writes nothing. A `merged` event's `merge_commit` is the short sha of the pull request's own merge commit, asked of GitHub right after the merge (`-` only if that lookup fails). `lead ship` writes it, the Status and the Comment before its `git pull`, so a failing pull cannot lose them, and a rerun on a merged pull request adds only what is missing. `tickets.py check` ignores events.jsonl as a ticket (it globs `*.md`) but validates every line of it. No-op status transitions (old == new) write nothing. A hand edit of any part of a ticket is not logged; `check` warns about it once the ticket has a `created` or `snapshot` line.
 
 ## Writers
 
-One writer per ticket at a time: the lead, or the worker named in `Owner:`. A worker that owns a ticket changes its Status with `tickets.py status ID NEW --actor <name>` (which logs the transition) and edits Brief ticks and Comments; everything else goes back to the lead. Every message or request about a ticket starts with its id in brackets (`[RDS-7] ...`), so usage and transcripts can be traced back to it.
+One writer per ticket at a time: the lead, or the worker named in `Owner:`. A worker that owns a ticket changes its Status with `tickets.py status ID NEW --actor <name>`, ticks the Brief with `tickets.py tick` and writes Comments with `tickets.py comment`; everything else goes back to the lead. Every message or request about a ticket starts with its id in brackets (`[RDS-7] ...`), so usage and transcripts can be traced back to it.
 
-A worker reports through its ticket: the result goes into a dated Comment (findings, commits, paths of files it wrote), and the reply to the lead is one line, `[RDS-7] <worker>: done | blocked | question, see Comments`, sent by herdr agent name the way the brief says (`hmail send <lead> "..."`, in sprint hubs and repo-lead setups alike), never with SendMessage, which doesn't know herdr's names. The ticket outlives the worker's session; the reply only wakes the lead. A worker in a worktree writes to the ticket in the main checkout, by the absolute path the lead gave it.
+A worker reports through its ticket: the result goes into a dated Comment, written with `tickets.py comment ... --file <report file>` (findings, commits, paths of files it wrote), and the reply to the lead is one line, `[RDS-7] <worker>: done | blocked | question, see Comments`, sent by herdr agent name the way the brief says (`hmail send <lead> "..."`, in sprint hubs and repo-lead setups alike), never with SendMessage, which doesn't know herdr's names. The ticket outlives the worker's session; the reply only wakes the lead. A worker in a worktree writes to the ticket in the main checkout, by the absolute path the lead gave it.

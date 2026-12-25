@@ -47,9 +47,8 @@ Ask: granularity right (too coarse, too fine)? Each edge real, so a ticket waits
 
 In dependency order, blockers first, so each edge names a real id:
 
-1. `tickets.py next-id`, then write `tickets/<ID>-<slug>.md` per the `tickets` skill: one ticket per file, never a combined file.
-2. `Status: ready-for-agent` (or `ready-for-human` for the human steps), `Owner: -` unless Thomas assigned one, `Blocked by:` the ids, `## Problem` (what this slice delivers and why, plus a pointer to the source spec or parent ticket), `## Brief` per the triage skill's AGENT-BRIEF.md, `## Comments` with a created line.
-3. A parent ticket the plan came from stays as it is apart from one Comment listing the new ids.
-4. `tickets.py check`, then `tickets.py frontier`: report the ids that can start now.
+1. One `tickets.py new` per ticket (the `tickets` skill; never a hand-written file): `--field Status=ready-for-agent` (or `ready-for-human` for the human steps), `--field Owner=...` only if Thomas assigned one, `--field "Blocked by=<ids>"`, and `--body-file` with `## Problem` (what this slice delivers and why, plus a pointer to the source spec or parent ticket) and `## Brief` per the triage skill's AGENT-BRIEF.md. It prints the new path; `tickets.py comment` adds the created line.
+2. A parent ticket the plan came from stays as it is apart from one Comment listing the new ids.
+3. `tickets.py check`, then `tickets.py frontier`: report the ids that can start now.
 
 Names over paths in Problem and Brief: object, model and pipeline names stay true while paths move. A snippet earns a place only when it pins a decision more precisely than prose (a contract's column list, a state machine): trim it to that decision.

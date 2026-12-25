@@ -52,7 +52,7 @@ The human views prototypes on the phone, so never open `terminal-browser`: it sp
 
 ## Tickets
 
-If your prompt points to a ticket file, read the task there (an absolute path in the product's main checkout). Record the decisions of each round as a dated Comment there (`- <YYYY-MM-DD> <your name>: ...`), and the handoff file's path when it's written. Reply to the lead in one line: `[<ticket id>] <your name>: done | blocked | question, see Comments`.
+If your prompt points to a ticket file, read the task there (an absolute path in the product's main checkout). Record the decisions of each round as a dated Comment there, with `tickets.py comment <ticket id> --actor <your name> --file <file>` (the tickets skill), never by editing the file, and the handoff file's path when it's written. Reply to the lead in one line: `[<ticket id>] <your name>: done | blocked | question, see Comments`.
 
 ## This harness
 

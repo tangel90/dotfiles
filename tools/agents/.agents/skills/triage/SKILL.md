@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Move tickets in the project's `tickets/` folder (hub or single repo) through a small state machine. Load the `tickets` skill first: it holds the file format, the status values and the query script.
 
-Thomas is the maintainer and decides; you recommend, verify and write. The lead (hub lead or repo-lead) runs triage and edits the ticket files; workers verify on request.
+Thomas is the maintainer and decides; you recommend, verify and write. The lead (hub lead or repo-lead) runs triage and changes the tickets, always through `tickets.py` (`set`, `status`, `brief`, `comment`; the `tickets` skill), never by editing a file; workers verify on request.
 
 ## States
 

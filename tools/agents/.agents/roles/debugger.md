@@ -29,7 +29,7 @@ For screenshots and page checks use a headless browser: `agent-browser` where te
 
 ## Tickets
 
-If your prompt points to a ticket file, read the task there: it is an absolute path in the main checkout (readable from your worktree), not your worktree's copy. Append your full report to the ticket as a dated Comment (`- <YYYY-MM-DD> <your name>: ...`).
+If your prompt points to a ticket file, read the task there: it is an absolute path in the main checkout (readable from your worktree), not your worktree's copy. Append your full report to the ticket as a dated Comment, through the tickets skill's command and never by editing the file: write the report to a file under `$TMPDIR`, then run `python3 -I ~/.agents/skills/tickets/tickets.py --dir <main checkout> comment <ticket id> --actor <your name> --file <report file>`, which adds the `- <YYYY-MM-DD> <your name>: ` start and records it.
 
 **Then reply to the lead:** {{> report}} The lead reads the Comment; a long chat reply only fills its context.
 
