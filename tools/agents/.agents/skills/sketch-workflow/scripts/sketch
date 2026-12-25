@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# sketch: helpers for the sketch-workflow skill.
+#   sketch new TOPIC    copy the template to ~/sketches/<date>-<topic>.html, print the path
+#   sketch check FILE   render it headless; print "ok" or the Mermaid error, and two
+#                       screenshots (1200 px and 400 px wide) to look at
+#   sketch show FILE    open it in terminal-browser, in a new herdr tab labelled "sketch"
+# check needs agent-browser, show needs terminal-browser and herdr (the VPS has both).
+set -euo pipefail
+
+here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+dir=${SKETCH_DIR:-$HOME/sketches}
+session=${AGENT_BROWSER_SESSION:-sketch-$USER}
+die() { echo "sketch: $*" >&2; exit 1; }
+
+file_arg() {
+    [ -n "${1:-}" ] || die "usage: sketch $cmd FILE"
+    [ -f "$1" ] || die "no such file: $1"
+    readlink -f "$1"
+}
+
+cmd=${1:-}; shift || true
+case $cmd in
+new)
+    topic=${1:-}
+    [[ $topic =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "usage: sketch new TOPIC (lowercase letters, digits, hyphens)"
+    mkdir -p "$dir"
+    f="$dir/$(date +%F)-$topic.html"
+    [ -e "$f" ] && die "$f exists; edit it, or pick another topic"
+    cp "$here/template.html" "$f"
+    echo "$f"
+    ;;
+check)
+    f=$(file_arg "${1:-}")
+    command -v agent-browser >/dev/null || die "agent-browser is missing here (it is on the VPS)"
+    ab() { agent-browser --session "$session" "$@"; }
+    shots="${TMPDIR:-/tmp}/sketch-check"; mkdir -p "$shots"
+    base="$shots/$(basename "$f" .html)"
+    trap 'ab close >/dev/null 2>&1 || true' EXIT
+    ab set viewport 1200 900 >/dev/null
+    ab open "file://$f" >/dev/null
+    ab wait 'body[data-sketch]' >/dev/null 2>&1 || true
+    state=$(ab get attr data-sketch body 2>/dev/null || true)
+    [ -n "$state" ] || state=$(ab eval 'document.body.dataset.sketch || "no result: the Mermaid script did not finish (offline?)"')
+    ab screenshot --full "$base-wide.png" >/dev/null
+    ab set viewport 400 900 >/dev/null
+    ab screenshot --full "$base-phone.png" >/dev/null
+    state=${state#\"}; state=${state%\"}
+    echo "$state"
+    echo "$base-wide.png"
+    echo "$base-phone.png"
+    [ "$state" = ok ]
+    ;;
+show)
+    f=$(file_arg "${1:-}")
+    command -v terminal-browser >/dev/null || die "terminal-browser is missing here (it is on the VPS)"
+    command -v herdr >/dev/null || die "herdr is missing; run: terminal-browser open $f"
+    ws=$(herdr workspace list | python3 -I -c 'import json,sys; w=json.load(sys.stdin)["result"]["workspaces"]; print(next((x["workspace_id"] for x in w if x.get("focused")), w[0]["workspace_id"] if w else ""))')
+    [ -n "$ws" ] || die "no herdr workspace; run: terminal-browser open $f"
+    pane=$(herdr tab create --workspace "$ws" --label sketch --cwd "$(dirname "$f")" --focus |
+        python3 -I -c 'import json,sys; print(json.load(sys.stdin)["result"]["root_pane"]["pane_id"])')
+    sleep 1
+    herdr pane run "$pane" "terminal-browser open $(printf %q "$f")" >/dev/null
+    echo "opened in herdr tab 'sketch' (pane $pane) of workspace $ws"
+    ;;
+*)
+    sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac

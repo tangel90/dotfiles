@@ -33,7 +33,8 @@ Rules:
   browsers in the middle of their checks.
 - Never run `terminal-browser open`: it splits the human's pane and keeps
   rendering. Only when the human explicitly asks to see a page in their
-  terminal, and then `terminal-browser shutdown` when they're done.
+  terminal (the sketch-workflow skill counts as asking), and then
+  `terminal-browser shutdown` when they're done.
 - Screenshots go to a scratch folder or the path the task names, never into
   the repo unless the task asks for them there.
 - Inside the `abox` sandbox the profile goes to a writable folder by itself

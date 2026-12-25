@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--ink:light-dark(#111,#ececec);--soft:light-dark(#5c6066,#9ba0a6);--panel:light-dark(#fff,#1e2022);--acc:#ff4f00}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif}
+main{max-width:1240px;margin:0 auto;padding:clamp(20px,4vw,48px) max(4vw,16px)}
+h1{font-weight:600;font-size:clamp(28px,4vw,44px);line-height:1.08;margin:0 0 10px}
+h2{font-weight:600;font-size:22px;margin:32px 0 6px}
+p{max-width:70ch;margin:0 0 10px}
+.lead{color:var(--soft);font-size:17px}
+figure{margin:14px 0 0;background:var(--panel);border-radius:14px;padding:16px;overflow-x:auto}
+pre.mermaid{margin:0;display:flex;justify-content:center;font-family:Geist,system-ui,sans-serif}
+pre.mermaid:not([data-processed]){visibility:hidden}
+figcaption{color:var(--soft);font-size:14px;margin-top:10px}
+ol.steps{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
+ol.steps li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 16px;background:var(--panel);border-radius:10px;padding:12px 14px}
+ol.steps small{display:block;color:var(--soft);font-size:14px}
+.who{align-self:center;font-size:13px;font-weight:600;padding:4px 10px;border-radius:999px;border:2px solid var(--ink);white-space:nowrap}
+.who.you{background:var(--acc);border-color:var(--acc);color:#fff}
+.who.script{background:var(--ink);color:var(--bg)}
+.who.model{border-style:dashed}
+ul.open{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px;list-style:none;margin:12px 0 0;padding:0}
+ul.open li{background:var(--panel);border-radius:10px;padding:12px 14px}
+ul.open b{display:block}
+ul.open span{color:var(--soft);font-size:15px}
+</style>
+</head>
+<body>
+<main>
+<h1>{{TITLE}}</h1>
+<p class="lead">{{SUMMARY}}</p>
+
+<!-- One section per diagram: copy the parts you need out of the template below, keep the class names, then delete the template. -->
+<template id="example">
+
+<h2>The parts</h2>
+<figure>
+<pre class="mermaid">
+flowchart LR
+  you([You]) -->|decides| board[Agent Board]
+  board -->|appends| log[(Event log)]
+  classDef new stroke:#ff4f00,stroke-width:2.5px
+  class board,log new
+</pre>
+<figcaption>One sentence: what the picture shows.</figcaption>
+</figure>
+
+<h2>Who acts, step by step</h2>
+<ol class="steps">
+  <li><div><b>Step</b><small>detail</small></div><span class="who you">You</span></li>
+  <li><div><b>Step</b><small>detail</small></div><span class="who script">Script</span></li>
+  <li><div><b>Step</b><small>detail</small></div><span class="who model">Agent</span></li>
+</ol>
+
+<h2>Still open</h2>
+<ul class="open">
+  <li><b>Question</b><span>why it matters</span></li>
+</ul>
+</template>
+
+</main>
+<script type="module">
+{
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const ink = dark ? '#ececec' : '#111111', panel = dark ? '#1e2022' : '#ffffff', soft = dark ? '#2a2d30' : '#f2f3f5';
+  try {
+    const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs');
+    mermaid.initialize({
+      startOnLoad: false, securityLevel: 'strict', theme: 'base',
+      themeVariables: { fontFamily: 'Geist, system-ui, sans-serif', fontSize: '15px', primaryColor: panel,
+        primaryBorderColor: ink, primaryTextColor: ink, lineColor: ink, textColor: ink, secondaryColor: soft,
+        tertiaryColor: soft, clusterBkg: soft, clusterBorder: ink, edgeLabelBackground: panel,
+        actorBkg: panel, actorBorder: ink, actorTextColor: ink, signalColor: ink, signalTextColor: ink,
+        noteBkgColor: soft, noteBorderColor: ink, noteTextColor: ink },
+      flowchart: { curve: 'basis', padding: 14, nodeSpacing: 40, rankSpacing: 56 },
+      sequence: { mirrorActors: false, messageMargin: 32 }
+    });
+    await mermaid.run({ querySelector: 'pre.mermaid' });
+    document.body.dataset.sketch = 'ok';
+  } catch (e) {
+    document.body.dataset.sketch = 'error: ' + (e && e.message ? e.message : String(e));
+  }
+}
+</script>
+</body>
+</html>
