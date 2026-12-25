@@ -65,6 +65,19 @@ flowchart LR
 </template>
 
 </main>
+<script>
+{
+  // Vimium-style scrolling: d/u half a page, j/k a line, gg top, G bottom.
+  let g = 0;
+  addEventListener('keydown', e => {
+    if (e.ctrlKey || e.altKey || e.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+    const half = innerHeight / 2, by = { d: half, u: -half, j: 60, k: -60 }[e.key];
+    if (by) { scrollBy({ top: by }); e.preventDefault(); }
+    else if (e.key === 'G') { scrollTo({ top: document.body.scrollHeight }); e.preventDefault(); }
+    else if (e.key === 'g') { if (Date.now() - g < 600) { scrollTo({ top: 0 }); g = 0; } else g = Date.now(); e.preventDefault(); }
+  });
+}
+</script>
 <script type="module">
 {
   const dark = matchMedia('(prefers-color-scheme: dark)').matches;
