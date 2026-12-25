@@ -17,7 +17,8 @@
       "Bash(herdr wait *)",
       "Bash(herdr tab list*)",
       "Bash(herdr workspace list*)",
-      "Bash(hpeek *)"
+      "Bash(hpeek *)",
+      "Bash(lead ship *)"
     ],
     "deny": [
       "Bash(pass)",
