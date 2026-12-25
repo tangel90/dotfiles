@@ -4,7 +4,7 @@
 #   sketch check FILE   render it headless; print "ok" or the Mermaid error, and two
 #                       screenshots (1200 px and 400 px wide) to look at
 #   sketch show FILE    open it in terminal-browser, in a new herdr tab labelled "sketch"
-# check needs agent-browser, show needs terminal-browser and herdr (the VPS has both).
+# check needs agent-browser, show needs terminal-browser and herdr (desktop and VPS have them).
 set -euo pipefail
 
 here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
@@ -31,7 +31,7 @@ new)
     ;;
 check)
     f=$(file_arg "${1:-}")
-    command -v agent-browser >/dev/null || die "agent-browser is missing here (it is on the VPS)"
+    command -v agent-browser >/dev/null || die "agent-browser is missing here"
     ab() { agent-browser --session "$session" "$@"; }
     shots="${TMPDIR:-/tmp}/sketch-check"; mkdir -p "$shots"
     base="$shots/$(basename "$f" .html)"
@@ -52,7 +52,7 @@ check)
     ;;
 show)
     f=$(file_arg "${1:-}")
-    command -v terminal-browser >/dev/null || die "terminal-browser is missing here (it is on the VPS)"
+    command -v terminal-browser >/dev/null || die "terminal-browser is missing here"
     command -v herdr >/dev/null || die "herdr is missing; run: terminal-browser open $f"
     ws=$(herdr workspace list | python3 -I -c 'import json,sys; w=json.load(sys.stdin)["result"]["workspaces"]; print(next((x["workspace_id"] for x in w if x.get("focused")), w[0]["workspace_id"] if w else ""))')
     [ -n "$ws" ] || die "no herdr workspace; run: terminal-browser open $f"

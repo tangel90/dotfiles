@@ -7,7 +7,7 @@ description: Draw a described or proposed workflow (agents, scripts, people, han
 
 A page in `~/sketches/` with Mermaid diagrams, checked in a headless browser, then opened for Thomas in terminal-browser. Mermaid lays the boxes out, so nothing overlaps; don't hand-place SVG unless he asks.
 
-The script is `~/.agents/skills/sketch-workflow/scripts/sketch` (below: `sketch`). Its `check` and `show` need agent-browser, terminal-browser and herdr, which are on the VPS. On another machine, write the page there, then `scp` it to `vps:sketches/` and run `ssh vps ~/.agents/skills/sketch-workflow/scripts/sketch check|show ~/sketches/<file>`.
+The script is `~/.agents/skills/sketch-workflow/scripts/sketch` (below: `sketch`). Its `check` and `show` need agent-browser, terminal-browser and herdr; the desktop and the VPS have all three. Draw, check and show on the machine you run on, never on another one.
 
 ## Steps
 
