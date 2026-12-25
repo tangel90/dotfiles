@@ -1,4 +1,9 @@
 [[mgr.prepend_keymap]]
+on = ["g", "a"]
+run = "cd ~/apps"
+desc = "cd into ~/apps"
+
+[[mgr.prepend_keymap]]
 on = ["g", "p"]
 run = "cd ~/projects"
 desc = "cd into ~/projects"
