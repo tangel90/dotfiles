@@ -35,7 +35,14 @@
       "Read(**/secrets)",
       "Read(**/secrets/**)",
       "Read(//home/thomas/projects/DRP/auth_bkp/**)",
-      "Read(~/.config/trio/**)"
+      "Read(~/.config/trio/**)",
+      "Read(~/.ssh/knilch)",
+      "Read(~/.ssh/corni)",
+      "Read(~/.ssh/flux)",
+      "Read(~/.ssh/hostinger_vps)",
+      "Bash(*raspi@*)",
+      "Bash(*User=raspi*)",
+      "Bash(*-l raspi*)"
     ],
     "ask": [
       "Bash(herdr pane read *)",
