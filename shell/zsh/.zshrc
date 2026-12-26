@@ -17,7 +17,9 @@ unlock_vps_key() {
 # multiplexer init: herdr (launches or attaches its persistent session), tmux
 # where herdr isn't installed. HERDR_ENV/TMUX keep panes from nesting; HC_TERMINAL_ID
 # skips it in herdr-core (the herdr desktop app), which is a multiplexer itself.
-if [ "$PS1" != "" ] && [[ ! "$TERM" =~ screen ]] && [[ ! "$TERM" =~ tmux ]] && [ "$TMUX" = "" ] && [ "$KUBECONFIG" = "" ] && [ "$HERDR_ENV" != "1" ] && [ -z "$HC_TERMINAL_ID" ]; then
+# ZSH_EXECUTION_STRING skips it for `zsh -ic CMD` (e.g. `ssh -t host zsh -lic claude`),
+# which would otherwise open herdr instead of running CMD.
+if [ "$PS1" != "" ] && [[ ! "$TERM" =~ screen ]] && [[ ! "$TERM" =~ tmux ]] && [ "$TMUX" = "" ] && [ "$KUBECONFIG" = "" ] && [ "$HERDR_ENV" != "1" ] && [ -z "$HC_TERMINAL_ID" ] && [ -z "$ZSH_EXECUTION_STRING" ]; then
     if command -v herdr &> /dev/null; then
         unlock_vps_key
         herdr
