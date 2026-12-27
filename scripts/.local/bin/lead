@@ -388,7 +388,13 @@ def checkout(repo, wt, branch, boxed, detach=False):
         if clone and not boxed:
             sys.exit(f"lead: {wt} is a boxed worker's clone; remove it first: abox-git rm {wt}")
         if boxed and not clone:
-            say(f"+ {wt} is a worktree from before abox-git, so its box can still write {repo}/.git")
+            # Not migrated here: that would run git on Git data a box could
+            # write. A person checks it first (homelab H-124).
+            sys.exit(f"lead: {wt} is a worktree from before abox-git, so a boxed worker there could write "
+                     f"{repo}/.git. Close its workers, check {repo}/.git/config and .git/hooks for anything "
+                     f"planted, then remove it (committed work stays on its branch): "
+                     f"git -C {repo} worktree remove {wt}  (add --force only to drop uncommitted changes). "
+                     f"lead start then makes a clone.")
         if not detach:
             say(f"+ worktree {wt} exists, reusing it")
         elif clone:  # git in a clone only runs in a box
