@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# repos-pull: bring the clones of the dotfiles and the private skills up to
+# date, so what Thomas merges on his phone is live without a step at the
+# desktop. Run by repos-pull.timer, enabled on the VPS only (there the clones
+# are never edited). Fast-forward only: a clone with local commits or edits in
+# the way is left alone and the unit fails. Files that are new or gone need a
+# restow, which this only reports: run setup-agents.
+set -uo pipefail
+rc=0
+for repo in "$HOME/dotfiles" "$HOME/projects/agent-skills"; do
+    [ -d "$repo/.git" ] || continue
+    [ "$(git -C "$repo" branch --show-current)" = main ] || { echo "$repo: not on main, skipped" >&2; rc=1; continue; }
+    old=$(git -C "$repo" rev-parse HEAD)
+    timeout 60 git -C "$repo" pull -q --ff-only origin main || { echo "$repo: pull failed" >&2; rc=1; continue; }
+    new=$(git -C "$repo" rev-parse HEAD)
+    [ "$old" != "$new" ] || continue
+    echo "$repo: ${old:0:7} to ${new:0:7}"
+    git -C "$repo" diff --no-renames --diff-filter=AD --name-status "$old" "$new" | sed 's/^/  restow needed: /'
+done
+exit "$rc"

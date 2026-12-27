@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# dotfiles-pr: propose a change to agent roles or skills from the VPS, as a
+# pull request that Thomas merges on his phone.
+#
+#   dotfiles-pr new TOPIC    worktree ~/.local/tmp/dotfiles-TOPIC on agent/TOPIC
+#   dotfiles-pr check TOPIC  run the checks only
+#   dotfiles-pr send TOPIC   check, push to cornicat's fork, open or update the
+#                            pull request (title and text: the first commit's message)
+#   dotfiles-pr rm TOPIC     remove the worktree and its local branch
+#
+# The dotfiles are public, so a pushed branch is public before Thomas has read
+# it, and scripts run on his desktop. Hence `send` takes only text of roles and
+# skills (.md, teams.toml and what agents-gen writes from them) and refuses
+# anything that looks private, in every commit and its message. All else goes
+# as a patch file (homelab docs/infra.md, GitHub and dotfiles). The check finds
+# patterns, not meaning: read the diff yourself for names, places and plans.
+# More patterns, one extended regex per line: ~/.config/dotfiles-pr/private
+# (stays on the machine).
+set -euo pipefail
+
+die() { echo "dotfiles-pr: $*" >&2; exit 1; }
+usage() { sed -n '2,10s/^# \{0,1\}//p' "$0"; exit "${1:-0}"; }
+
+repo=${DOTFILES_PR_REPO:-$HOME/dotfiles}
+upstream=tangel90/dotfiles
+fork=cornicat/dotfiles
+allowed='^(tools/agents/\.agents/((roles|harness)/[^/]+\.md|skills/.+\.md|teams\.toml)|tools/claude/\.claude/agents/[^/]+\.md|tools/opencode/\.config/opencode/(agents|teams/[^/]+)/[^/]+\.md|tools/pi/\.pi/agent/(roles|teams/[^/]+)/[^/]+\.md|tools/codex/\.codex/[^/]+\.config\.toml)$'
+private='([0-9]{1,3}\.){3}[0-9]{1,3}|[a-z0-9-]+\.ts\.net|srv[0-9]{5,}|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_|sk-[A-Za-z0-9_-]{16,}|tskey-|BEGIN [A-Z ]*PRIVATE KEY|([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}'
+
+[ $# -eq 2 ] || { case "${1:-}" in -h | --help) usage ;; *) usage 2 >&2 ;; esac; }
+cmd=$1 topic=$2
+[[ $topic =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "TOPIC: lower-case letters, digits and dashes"
+branch=agent/$topic
+tree=$HOME/.local/tmp/dotfiles-$topic
+
+check() {
+    local bad hits extra=$HOME/.config/dotfiles-pr/private
+    [ -d "$tree" ] || die "no $tree: start with dotfiles-pr new $topic"
+    [ -z "$(git -C "$tree" status --porcelain)" ] || die "uncommitted changes in $tree"
+    [ -n "$(git -C "$tree" rev-list origin/main..HEAD)" ] || die "no commit on $branch yet"
+    [ -z "$(git -C "$tree" rev-list --merges origin/main..HEAD)" ] || die "merge commits on $branch: rebase onto origin/main"
+    # Every commit counts, not only the end result: the push publishes them all.
+    bad=$(git -C "$tree" log --no-renames --format= --name-only origin/main..HEAD | sort -u | grep -vE "$allowed" || true)
+    [ -z "$bad" ] || die "only role and skill texts go this way, send these as a patch:"$'\n'"$bad"
+    bad=$(git -C "$tree" log --no-renames --format= --raw origin/main..HEAD | awk '$2 != "100644" && $2 != "100444" && $2 != "000000" {print $NF}')
+    [ -z "$bad" ] || die "links or executable files:"$'\n'"$bad"
+    hits=$({ git -C "$tree" log --format=%B origin/main..HEAD
+             git -C "$tree" log --no-renames --format= -p --text origin/main..HEAD | grep '^+' | grep -v '^+++ ' || true; } \
+        | { if [ -s "$extra" ]; then grep -nE -e "$private" -f "$extra"; else grep -nE -e "$private"; fi || true; })
+    [ -z "$hits" ] || die "looks private, and the repo is public (rewrite the commit, a second one still shows it):"$'\n'"$hits"
+    "$tree/scripts/.local/bin/agents-gen" --check || die "run $tree/scripts/.local/bin/agents-gen and commit its files too"
+}
+
+case $cmd in
+    new)
+        [ ! -e "$tree" ] || die "$tree exists already"
+        git -C "$repo" fetch -q origin
+        git -C "$repo" worktree add -q "$tree" -b "$branch" origin/main
+        echo "$tree"
+        ;;
+    check) check; echo "dotfiles-pr: nothing found; read the diff once more for private facts" ;;
+    send)
+        git -C "$repo" fetch -q origin
+        check
+        [ "$(gh api user --jq .login)" = "${fork%/*}" ] || die "gh is not logged in as ${fork%/*}"
+        git -C "$tree" push -q --force "https://github.com/$fork.git" "HEAD:refs/heads/$branch"
+        url=$(gh pr list -R "$upstream" --head "$branch" --author "${fork%/*}" --state open --json url --jq '.[0].url // empty')
+        if [ -z "$url" ]; then
+            first=$(git -C "$tree" rev-list --reverse origin/main..HEAD | head -n1)
+            body=$(mktemp); trap 'rm -f "$body"' EXIT
+            git -C "$tree" log -1 --format=%b "$first" >"$body"
+            url=$(gh pr create -R "$upstream" --base main --head "${fork%/*}:$branch" \
+                --title "$(git -C "$tree" log -1 --format=%s "$first")" --body-file "$body")
+        fi
+        echo "$url"
+        ;;
+    rm)
+        git -C "$repo" worktree remove "$tree"
+        git -C "$repo" branch -q -D "$branch"
+        ;;
+    *) usage 2 >&2 ;;
+esac

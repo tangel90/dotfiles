@@ -1,0 +1,10 @@
+[Unit]
+Description=Pull the dotfiles and the private skills every 5 minutes (VPS)
+# Enable on the VPS only: systemctl --user enable --now repos-pull.timer
+
+[Timer]
+OnCalendar=*:2/5
+RandomizedDelaySec=20
+
+[Install]
+WantedBy=timers.target

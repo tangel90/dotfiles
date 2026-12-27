@@ -1,0 +1,6 @@
+[Unit]
+Description=Pull the dotfiles and the private skills (VPS)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/repos-pull
