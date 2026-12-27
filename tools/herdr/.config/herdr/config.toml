@@ -203,16 +203,16 @@ key = "prefix+e"            # replaces edit_scrollback, now prefix+shift+e
 type = "popup"
 command = "cd \"${HERDR_ACTIVE_PANE_CWD:-$HOME}\" && exec yazi"
 description = "yazi in the pane's directory"
-width = "86%"
-height = "96%"
+width = "100%"             # herdr has no call to hide the sidebar first (0.9.5)
+height = "100%"
 
 [[keys.command]]
 key = "prefix+alt+e"        # yazi on the VPS over SFTP; [sftp.vps] in the untracked ~/.config/yazi/vfs.toml (desktop only)
 type = "popup"
 command = "grep -qs '^\\[sftp\\.vps\\]' ~/.config/yazi/vfs.toml && exec yazi sftp://vps; echo 'no [sftp.vps] in ~/.config/yazi/vfs.toml on this machine'; read -r _"
 description = "yazi on the VPS (sftp://vps)"
-width = "86%"
-height = "96%"
+width = "100%"             # herdr has no call to hide the sidebar first (0.9.5)
+height = "100%"
 
 [[keys.command]]
 key = "prefix+o"            # open_notification_target moved to prefix+a; hnvim is unbound
