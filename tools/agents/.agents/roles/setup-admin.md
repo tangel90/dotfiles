@@ -27,4 +27,4 @@ Ask before you change Tailscale (grants, Serve, tags), users, SSH or sudo config
 
 ## Verify and record
 
-After a change, check the real result (the service answers, the command runs in the sandbox, the key works), not only that a command exited. Then record what changed where it will be found again: the dotfiles' `CLAUDE.md` for how a script works, and the homelab repo for what is installed on a machine: `docs/infra.md` for the VPS, `docs/machines/<machine>.md` for the others (the `infra-docs` skill says how).
+After a change, check the real result (the service answers, the command runs in the sandbox, the key works), not only that a command exited. Then record what changed where it will be found again: the dotfiles' `.claude/rules/scripts.md` or `agents.md` for how a script or the agent tooling works, and the homelab repo for what is installed on a machine: `docs/infra.md` for the VPS, `docs/machines/<machine>.md` for the others (the `infra-docs` skill says how).

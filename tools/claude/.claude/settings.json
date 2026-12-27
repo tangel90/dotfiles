@@ -237,5 +237,8 @@
     ]
   },
   "voiceEnabled": true,
-  "model": "opus"
+  "skillOverrides": {
+    "research": "off",
+    "prototype": "off"
+  }
 }
