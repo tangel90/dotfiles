@@ -23,12 +23,18 @@ holds nothing or only dimmed text (its `Try "..."` hint and its suggested
 next prompt, such as "merged it, what's next": typed text is never dim), or, for any harness, when the screen is still exactly what it
 was when the agent turned idle (nothing was typed since).
 
+Every message names its sender: the agent in this pane, else HMAIL_FROM (over
+ssh, from a script), else `send` refuses. Codex's safety check paused the
+workout tracker's lead three times on 2026-12-27, each time after a line
+signed "a boxed agent" or "someone".
+
 Without a running daemon (no heartbeat for 30 s) `send` falls back to
 `herdr agent prompt`, as before. Mail is per machine, like herdr's agents.
 
 In abox (homelab H-17) herdr isn't reachable: `send` then only queues the
 line, unchecked (no agent list to check the name against, no fallback),
-signed HMAIL_FROM or "a boxed agent". Everything in ~/.cache/hmail is
+signed with the name its pane was given and "(boxed)", since a box can claim
+any name. Everything in ~/.cache/hmail is
 therefore written by untrusted senders, and the daemon, which runs outside
 any box, treats it so:
 
@@ -232,10 +238,17 @@ def cmd_send(args):
         alist = None  # no herdr here: in abox, or herdr is down
     if alist is not None and not any(a.get("name") == name for a in alist):
         sys.exit(f"hmail: no agent {name} on this machine (herdr agent list)")
-    # HMAIL_FROM names a sender that is no agent, like hpr for the human.
+    # HMAIL_FROM names a sender that is no agent, like hpr for the human. In a
+    # box the pane's agent can't be looked up; ha gives every pane its agent's
+    # name as AGENT_BROWSER_SESSION, which abox passes on.
     sender = (own_name(alist) if alist is not None else None) or os.environ.get("HMAIL_FROM") \
-        or ("someone" if alist is not None else "a boxed agent")
-    line = f"[{time.strftime('%H:%M')}] {plain(sender)[:64]}: {text}"
+        or os.environ.get("AGENT_BROWSER_SESSION")
+    sender = plain(sender or "")[:64]
+    if not sender:
+        sys.exit("hmail: who is sending? Put your name in front: HMAIL_FROM=<your name> hmail send ...")
+    if alist is None:
+        sender += " (boxed)"
+    line = f"[{time.strftime('%H:%M')}] {sender}: {text}"
     if alist is None:
         # abox: herdr isn't reachable, only the mail folder is.
         append_box(name, line)
