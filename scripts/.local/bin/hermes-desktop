@@ -1,0 +1,14 @@
+#!/bin/sh
+# hermes-desktop (desktop only): start the Hermes desktop app with its Quick
+# Entry shortcut (Ctrl+Shift+Space) working. After Hermes quits, KDE keeps its
+# shortcut entry, now inactive, and the next Hermes can't take the key over:
+# the shortcut stays dead until the entry is cleaned up. So this cleans it up
+# first, then starts Hermes as its own start menu entry does. Used by the
+# autostart entry ~/.config/autostart/com.nousresearch.hermes.desktop.
+if pgrep -f 'linux-unpacked/Hermes' >/dev/null; then
+    echo "hermes-desktop: Hermes is already running; quit it from the tray first" >&2
+    exit 1
+fi
+qdbus6 org.kde.kglobalaccel /component/com_nousresearch_hermes \
+    org.kde.kglobalaccel.Component.cleanUp >/dev/null 2>&1 || true
+exec "$HOME/.local/bin/hermes" desktop --skip-build "$@"
