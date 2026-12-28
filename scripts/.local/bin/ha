@@ -75,6 +75,11 @@ fi
 # pane: HERDR_WORKSPACE_ID goes stale once the pane moves to another workspace.
 # --workspace is for callers without a pane of their own, like hp's popup.
 [ -n "$ws" ] || ws=$(herdr pane get "$HERDR_PANE_ID" | jq -r .result.pane.workspace_id)
+# Agents started into a group tab are workers (lead start's "workers"): their
+# tab or split never takes the focus, since Thomas doesn't work in them. An
+# agent in a tab of its own (hagent, hp, ha by hand) is focused as before.
+focus=--focus
+[ -z "$group" ] || focus=--no-focus
 tab=
 [ -z "$group" ] || tab=$(herdr tab list --workspace "$ws" | jq -r --arg l "$group" 'first(.result.tabs[] | select(.label == $l) | .tab_id) // empty')
 if [ -n "$tab" ]; then
@@ -96,9 +101,9 @@ if [ -n "$tab" ]; then
         | "\(.id) \(if .w >= 2 * .h then "right" else "down" end)"')
     # No usable layout: fall back to the tab's last pane, split right.
     [ -n "${target:-}" ] || { target=$(jq -r last <<<"$panes"); dir=right; }
-    pane=$(herdr pane split "$target" --direction "$dir" --cwd "$PWD" "${pane_env[@]}" | jq -r .result.pane.pane_id)
+    pane=$(herdr pane split "$target" --direction "$dir" --cwd "$PWD" "${pane_env[@]}" --no-focus | jq -r .result.pane.pane_id)
 else
-    pane=$(herdr tab create --workspace "$ws" --cwd "$PWD" "${pane_env[@]}" --label "${group:-$name}" --focus | jq -r .result.root_pane.pane_id)
+    pane=$(herdr tab create --workspace "$ws" --cwd "$PWD" "${pane_env[@]}" --label "${group:-$name}" "$focus" | jq -r .result.root_pane.pane_id)
 fi
 # Pane label too: herdr's sidebar has no token for the agent name, so the
 # agent rows show the pane label instead (config.toml). Unlike the tab label
