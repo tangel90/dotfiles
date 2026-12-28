@@ -19,6 +19,7 @@
 # definitions: each lists one entry, with the default model from its own
 # settings, and starts in abox in this repo, worktree or plain folder (named
 # pi / hermes); pi also lists the pi team's repo lead, started through hpi.
+# The tutor always starts on the host in ~/learn, whatever the key and folder.
 
 set -euo pipefail
 
@@ -152,4 +153,16 @@ if [ "$engine" = pi ] || [ "$engine" = hermes ]; then
 fi
 flags=()
 [ "$key" = alt-enter ] && flags+=(--host)
+# Agents with a folder of their own start there, on the host, wherever the
+# picker was opened: the tutor runs real servers and system tools in ~/learn
+# (it landed in a repo's devcontainer otherwise).
+case $agent in
+    tutor) home=$HOME/learn ;;
+    *) home= ;;
+esac
+if [ -n "$home" ]; then
+    [ -d "$home" ] || { echo "hagent: $agent works in $home, which doesn't exist on this machine" >&2; read -rn1; exit 1; }
+    cd "$home"
+    flags=(--host)
+fi
 HERDR_ENV=1 exec "$HOME/.local/bin/ha" "${flags[@]}" "${ws[@]}" "$name" --agent "$agent"
