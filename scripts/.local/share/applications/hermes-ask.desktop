@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Ask Hermes
+Comment=A quick question or task for the VPS's Hermes (hermes-ask)
+Exec=hermes-ask
+Icon=hermes
+Terminal=false
+NoDisplay=false
+Categories=Utility;
+X-KDE-Shortcuts=Meta+Shift+Space

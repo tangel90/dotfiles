@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# hermes-ask (desktop only): a quick question or task for the VPS's Hermes from
+# anywhere, on the KDE shortcut Meta+Shift+Space (hermes-ask.desktop). A
+# one-line box takes the text; Hermes answers in a notification, whose "Open"
+# button opens the conversation in a terminal. Every question goes to the same
+# conversation, "quick-entry", so "and add milk too" follows on.
+#
+# Instead of the desktop app's Quick Entry, which has no connection of its own
+# until a chat is open in the main window and forgets its chosen chat.
+#
+# The text goes over ssh on stdin (hermes chat --query-file -), never on the
+# command line, so nothing in it is read by a shell.
+set -uo pipefail
+
+session=quick-entry
+remote="cd ~/projects/hermes && hermes chat --query-file - -Q -c $session --create-if-missing --source quick-entry"
+
+text=$(kdialog --title Hermes --inputbox "Ask Hermes" "") || exit 0
+[ -n "${text//[[:space:]]/}" ] || exit 0
+
+id=$(notify-send -a Hermes -p -t 0 "Hermes" "Asking: $text")
+
+# One question at a time: two at once would write the same conversation.
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/hermes-ask.lock"
+flock 9
+
+out=$(printf '%s\n' "$text" | ssh -o BatchMode=yes vps "$remote" 2>&1)
+status=$?
+# Drop Hermes' bookkeeping lines; keep the answer.
+answer=$(printf '%s\n' "$out" | grep -v -e '^session_id: ' -e '^Session .* Starting fresh\.$' | sed -e '/./,$!d')
+if [ "$status" != 0 ]; then
+    title="Hermes: failed (exit $status)"
+else
+    title="Hermes"
+fi
+[ -n "$answer" ] || answer="(no answer)"
+
+action=$(notify-send -a Hermes -r "$id" -t 0 -A open=Open "$title" "$answer")
+if [ "$action" = open ]; then
+    exec ghostty -e ssh -t vps "cd ~/projects/hermes && hermes chat -c $session"
+fi
