@@ -329,6 +329,12 @@ return { -- LSP Configuration & Plugins
 
         require('mason').setup()
 
+        -- OmniSharp needs .NET: without dotnet, mason retried and failed to
+        -- install it at every start (the VPS, 2026-12-29).
+        if vim.fn.executable 'dotnet' == 0 then
+            servers.omnisharp = nil
+        end
+
         local ensure_installed = vim.tbl_keys(servers or {})
         vim.list_extend(ensure_installed, {
             'stylua', -- Used to format Lua code
