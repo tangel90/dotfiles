@@ -1,0 +1,18 @@
+#!/bin/sh
+# note-tab: run the notes app's `note` (today's daily, synced) in the tab herdr's
+# prefix+shift+n opens, and keep the tab open when note has something to say.
+# A script rather than an inline `sh -c`, since mux-open types the command into
+# the new tab's shell, which echoed the long inline version twice.
+n=$HOME/.local/bin/note
+if [ ! -x "$n" ]; then
+    echo "note-tab: no note script on this machine (the notes app's scripts/note)"
+    read -r _
+    exit 1
+fi
+"$n" "$@"
+s=$?
+if [ "$s" != 0 ]; then
+    echo "note exited $s: press Enter to close"
+    read -r _
+fi
+exit "$s"

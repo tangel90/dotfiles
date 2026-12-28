@@ -239,7 +239,7 @@ height = "96%"
 [[keys.command]]
 key = "prefix+shift+n"      # replaces new_workspace, now prefix+w
 type = "shell"              # note (notes-app) syncs ~/notes before and after; the tab stays open when it reports a problem
-command = "\"$HOME/.local/bin/mux-open\" --label daily --cwd \"$HOME/notes\" -- sh -c 'n=$HOME/.local/bin/note; [ -x \"$n\" ] || { echo \"no note script on this machine (notes-app scripts/note)\"; read -r _; exit 1; }; \"$n\"; s=$?; [ $s = 0 ] || { echo \"note exited $s: press Enter to close\"; read -r _; }'"
+command = "\"$HOME/.local/bin/mux-open\" --label daily --cwd \"$HOME/notes\" -- \"$HOME/.local/bin/note-tab\""
 description = "today's daily note (note: syncs ~/notes), in a new tab"
 
 [[keys.command]]
