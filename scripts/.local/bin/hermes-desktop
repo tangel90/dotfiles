@@ -1,14 +1,35 @@
 #!/bin/sh
 # hermes-desktop (desktop only): start the Hermes desktop app with its Quick
-# Entry shortcut (Ctrl+Shift+Space) working. After Hermes quits, KDE keeps its
-# shortcut entry, now inactive, and the next Hermes can't take the key over:
-# the shortcut stays dead until the entry is cleaned up. So this cleans it up
-# first, then starts Hermes as its own start menu entry does. Used by the
-# autostart entry ~/.config/autostart/com.nousresearch.hermes.desktop.
+# Entry shortcut (Ctrl+Shift+Space) working. Used by the autostart entry
+# ~/.config/autostart/com.nousresearch.hermes.desktop.
+#
+# Hermes binds the shortcut through KDE's portal under the same id on every
+# start, so KDE usually takes it back without asking. Sometimes, after a
+# restart of Hermes, KDE keeps the old entry inactive and the key stays dead.
+# Only then does this quit the Hermes it started, clean the entry up and start
+# it again; KDE then asks once to allow the shortcut. (Cleaning up before every
+# start made KDE ask at every login.)
+component=/component/com_nousresearch_hermes
+active() {
+    [ "$(qdbus6 org.kde.kglobalaccel "$component" org.kde.kglobalaccel.Component.isActive 2>/dev/null)" = true ]
+}
+start() {
+    setsid -f "$HOME/.local/bin/hermes" desktop --skip-build "$@" </dev/null >/dev/null 2>&1
+}
 if pgrep -f 'linux-unpacked/Hermes' >/dev/null; then
     echo "hermes-desktop: Hermes is already running; quit it from the tray first" >&2
     exit 1
 fi
-qdbus6 org.kde.kglobalaccel /component/com_nousresearch_hermes \
-    org.kde.kglobalaccel.Component.cleanUp >/dev/null 2>&1 || true
-exec "$HOME/.local/bin/hermes" desktop --skip-build "$@"
+start "$@"
+# The shortcut is bound a few seconds after the window comes up.
+i=0
+while [ $i -lt 45 ]; do
+    active && exit 0
+    sleep 1
+    i=$((i + 1))
+done
+pkill -f 'linux-unpacked/Hermes'
+i=0
+while pgrep -f 'linux-unpacked/Hermes' >/dev/null && [ $i -lt 15 ]; do sleep 1; i=$((i + 1)); done
+qdbus6 org.kde.kglobalaccel "$component" org.kde.kglobalaccel.Component.cleanUp >/dev/null 2>&1 || true
+start "$@"
