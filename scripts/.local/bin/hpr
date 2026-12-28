@@ -80,8 +80,10 @@ if [ -z "$repo" ]; then
     repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null) || repo=
 fi
 if [ -z "$repo" ]; then
-    repo=$(gh repo list --limit 200 --json nameWithOwner,pushedAt \
-               --jq 'sort_by(.pushedAt) | reverse | .[].nameWithOwner' |
+    # Every repo the login can reach, newest push first: gh repo list only
+    # has the login's own, so the factory's cornicat saw none of
+    # cornicat-factory's repos.
+    repo=$(gh api --paginate 'user/repos?per_page=100&sort=pushed' --jq '.[].full_name' |
            fzf --prompt 'repo> ' --height 100% --reverse) || exit 0
 fi
 
