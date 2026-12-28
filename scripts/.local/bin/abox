@@ -394,6 +394,16 @@ if [ -z "$dry" ] && [ -n "${HERDR_PANE_ID:-}" ] && [ -S "$upstream" ] && command
         a=$(mine)
         [ -n "$a" ] && [ "$(jq -r '.name // empty' <<<"$a")" = "" ] || exit 0
         taken=$(herdr agent list | jq -r '.result.agents[].name // empty')
+        # A pane ha or lead start labelled already carries the agent's name
+        # (impl-x, rev-x): use it, and leave the label alone. Without this a
+        # slow rename by ha lost the race, and two Codex reviewers' panes
+        # ended up labelled "codex" (2026-12-28). herdr's own default label
+        # is the tab number.
+        label=$(herdr pane get "$HERDR_PANE_ID" 2>/dev/null | jq -r '.result.pane.label // empty')
+        if [ -n "$label" ] && ! [[ $label =~ ^[0-9]+$ ]] && [ "$label" != "$agent" ]; then
+            grep -qxF "$label" <<<"$taken" || herdr agent rename "$HERDR_PANE_ID" "$label"
+            exit 0
+        fi
         for n in "$agent" "$agent-$(basename "$top" | tr -c 'a-zA-Z0-9_\n-' '-' | tr 'A-Z' 'a-z')"; do
             n=${n:0:32}
             grep -qxF "$n" <<<"$taken" && continue
