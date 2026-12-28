@@ -12,12 +12,23 @@ hooks/dclaude-resume.sh does for dclaude: from herdr's own source
 
 The flags come from the running Claude's command line (the nearest ancestor
 process whose arguments name claude), minus the session-picking ones.
+
+--model is the exception: it is the model the session last answered with,
+read from the transcript, since a /model switch inside the session never
+reaches the command line (2026-12-28: setup-admin came back on Opus 5.5 after
+every reboot although Thomas had switched to 5.6). Also wired on Stop, so a
+switch is saved after the next answer; it reports only when the command
+changed (state in ~/.cache/claude-resume-flags/).
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
+
+TAIL = 256 * 1024
+MODEL = re.compile(r'"model":"(claude-[a-z0-9.-]+)"')
 
 DROP_WITH_VALUE = {"--resume", "-r", "--session-id"}
 DROP = {"--continue", "-c", "--fork-session"}
@@ -42,10 +53,38 @@ def claude_args():
     return None
 
 
+def last_model(transcript):
+    """The model of the transcript's last answer, or None."""
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - TAIL))
+            found = MODEL.findall(f.read().decode("utf-8", "replace"))
+    except (OSError, TypeError):
+        return None
+    return found[-1] if found else None
+
+
+def with_model(args, model):
+    out, i = [], 0
+    while i < len(args):
+        if args[i] == "--model":
+            i += 2
+            continue
+        if args[i].startswith("--model="):
+            i += 1
+            continue
+        out.append(args[i])
+        i += 1
+    return out + ["--model", model]
+
+
 def main():
     if os.environ.get("HERDR_ENV") != "1" or not os.environ.get("HERDR_PANE_ID") or os.environ.get("DCLAUDE") == "1":
         return
-    sid = json.load(sys.stdin).get("session_id")
+    data = json.load(sys.stdin)
+    sid = data.get("session_id")
+    stop = data.get("hook_event_name") == "Stop"
     args = claude_args()
     if not sid or args is None:
         return
@@ -59,11 +98,34 @@ def main():
             pass
         else:
             keep.append(a)
-    time.sleep(1)
+    state_dir = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "claude-resume-flags")
+    state = os.path.join(state_dir, re.sub(r"[^A-Za-z0-9-]", "_", sid))
+    if stop:
+        # After an answer only the model may have changed: keep the flags
+        # saved at the session's start (or set by hand) and update the model.
+        try:
+            keep = json.loads(open(state).read())
+        except (OSError, ValueError):
+            pass
+    model = last_model(data.get("transcript_path"))
+    if model:
+        keep = with_model(keep, model)
+    command = json.dumps(keep)
+    if stop:
+        try:
+            if open(state).read() == command:
+                return
+        except OSError:
+            pass
+    else:
+        time.sleep(1)
     subprocess.run(["herdr", "pane", "report-agent-session", os.environ["HERDR_PANE_ID"],
                     "--source", "herdr:claude", "--agent", "claude", "--seq", str(time.time_ns()),
                     "--agent-session-id", sid, "--", "claude", *keep, "--resume", sid],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    os.makedirs(state_dir, exist_ok=True)
+    with open(state, "w") as f:
+        f.write(command)
 
 
 if __name__ == "__main__":
