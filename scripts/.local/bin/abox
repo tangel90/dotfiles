@@ -35,7 +35,7 @@
 #     opencode  ~/.local/share/opencode (snapshot/ and repos/ a throwaway layer), ~/.local/state/opencode; herdr relay
 #     pi        ~/.pi/agent/sessions; the rest of ~/.pi/agent a throwaway layer; herdr relay
 #     codex     ~/.codex (its ChatGPT login, sessions, the role profiles); herdr relay
-#     hermes    ~/.hermes, its program in there read-only (homelab H-126); refuses to start next to an unboxed Hermes daemon
+#     hermes    ~/.hermes, its program in there read-only (homelab H-126), installs/ partly a throwaway layer (H-143); refuses to start next to an unboxed Hermes daemon
 #
 #   `abox --update hermes update ...` is the one box that can write Hermes'
 #   program, and it sees nothing else of ~/.hermes; hermes-update runs it.
@@ -308,11 +308,22 @@ case $agent in
         want_relay=1 ;;
     hermes)
         # Its program is in there too: the checkout, its own Python and Node
-        # (tools/) and its Python packages (installs/). Read-only, so a box
-        # can't change what the next Hermes runs (homelab H-126), itself
-        # included. Three folders in installs/ hold only bookkeeping that every
-        # start writes: empty lock files (locks/), which processes use an environment (leases/) and which
-        # version a profile's settings were migrated to (bootstrap/).
+        # (tools/) and its Python packages (installs/). The normal box can't
+        # write them (homelab H-126). hermes-agent/ and tools/ are read-only. In
+        # installs/<env>/ only what is code or selects it is read-only:
+        # environments/, pm-runtime/, inputs/ and facts.json (and the old
+        # .install.lock, so its lock stays one with the host's). The rest is a
+        # throwaway layer, since `hermes plugins install` and `enable` write a
+        # crash journal there: a plugin without Python packages installs from
+        # the box, one that needs a Python package Hermes doesn't have yet
+        # fails, as it would have to build an environment (homelab H-143). A
+        # running box keeps the facts.json it started with, so close Hermes
+        # windows before an update or an optional extra. The journal goes with
+        # the box, so a box killed halfway leaves nothing to recover from. Three
+        # folders hold only bookkeeping that every start writes: empty lock
+        # files (locks/), which processes use an environment (leases/) and which
+        # version a profile's settings were migrated to (bootstrap/). Without
+        # --tmp-overlay all of installs/ is read-only but those three.
         program=("$hermes_program" "$HOME/.hermes/tools" "$HOME/.hermes/installs")
         if [ -n "$update" ]; then
             # Only the program: plugins and settings, which boxes write, would
@@ -326,11 +337,26 @@ case $agent in
             for d in "${program[@]}"; do rw "$d"; done
         elif [ -d "$HOME/.hermes" ]; then
             rw "$HOME/.hermes"
-            for d in "${program[@]}"; do [ -d "$d" ] && args+=(--ro-bind "$d" "$d"); done
-            for d in "$HOME"/.hermes/installs/*/; do
-                [ -d "$d" ] || continue
-                rw "${d}locks"; rw "${d}leases"; rw "${d}bootstrap"
-            done
+            for d in "$hermes_program" "$HOME/.hermes/tools"; do [ -d "$d" ] && args+=(--ro-bind "$d" "$d"); done
+            installs=$HOME/.hermes/installs
+            if [ -d "$installs" ]; then
+                layer=
+                if bwrap --help 2>&1 | grep -q -- --tmp-overlay; then
+                    layer=1
+                    args+=(--overlay-src "$installs" --tmp-overlay "$installs")
+                else
+                    args+=(--ro-bind "$installs" "$installs")
+                fi
+                for d in "$installs"/*/; do
+                    [ -d "$d" ] || continue
+                    if [ -n "$layer" ]; then
+                        for f in environments pm-runtime inputs facts.json .install.lock; do
+                            [ -e "$d$f" ] && args+=(--ro-bind "$d$f" "$d$f")
+                        done
+                    fi
+                    rw "${d}locks"; rw "${d}leases"; rw "${d}bootstrap"
+                done
+            fi
         fi
         [ -n "$dry$update" ] || hermes_guard "$@" ;;
 esac
