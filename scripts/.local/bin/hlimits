@@ -5,7 +5,9 @@
 # e.g. "✻ 42% ↻1h20 · ◎ 12% ↻4h10 · ◇ 7% ↻3h05 · ◆ $8.62 left".
 # ~/.config/hlimits/hide (untracked) leaves out the marks it lists, one per
 # line: claude, codex, go, balance.
-# The weekly windows are left out.
+# The weekly windows are left out, except Claude's when it has no 5-hour
+# window: the team plan (the factory container's) reports only the week,
+# shown as "✻ 7d 8% ↻2d".
 #
 # ✻ (U+273B), not ✳ (U+2733): ✳ has an emoji form, which Windows Terminal
 # draws as a green two-cell emoji over the following space. herdr strips
@@ -33,10 +35,12 @@ parts=()
 hide_file="${XDG_CONFIG_HOME:-$HOME/.config}/hlimits/hide"
 hidden() { [ -r "$hide_file" ] && grep -qx "$1" "$hide_file"; }
 
-# ✻ Claude: the 5-hour window, cached by statusline-command.sh.
+# ✻ Claude: the 5-hour window, else the week's, cached by statusline-command.sh.
 if [ -r "$cache" ] && ! hidden claude; then
     p=$(jq -r --argjson now "$now" "$render"'
-        if .five_hour then entry("✻"; .five_hour.used_percentage; .five_hour.resets_at) else empty end' "$cache")
+        if .five_hour then entry("✻"; .five_hour.used_percentage; .five_hour.resets_at)
+        elif .seven_day then entry("✻ 7d"; .seven_day.used_percentage; .seven_day.resets_at)
+        else empty end' "$cache")
     [ -n "$p" ] && parts+=("$p")
 fi
 
