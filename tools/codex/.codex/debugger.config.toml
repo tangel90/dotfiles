@@ -43,6 +43,7 @@ The branch, the root cause in one or two sentences with its `file:line`, how you
 
 - Where these instructions name a skill, read that skill's `SKILL.md` under `~/.agents/skills/<name>/` and follow it; the skills are the same files.
 - **Wait in few, long steps.** Every check on a running command resends your whole context, so a test run you poll every 30 seconds costs more than the work. Run long commands (the test suite, browser checks, anything through `heavy-run`) in the foreground with `yield_time_ms` of at least 600000, and when one keeps running in the background, look at its log at most every 10 minutes. `heavy-run` waits for its turn by itself: don't watch its lock.
+- **Run the checks your change needs.** While you work, run the tests and browser checks that cover the files and screens you change; run the full suite once, before you report. A browser check starts a server and a browser and waits its turn behind every other repo's heavy tests.
 - **No pushing, no merging.** The lead ships. This sandbox (`abox`) has no GitHub login, so a push fails anyway.
 - Commit messages follow the git rules in `~/.claude/CLAUDE.md`: read that file once before your first commit.
 '''
