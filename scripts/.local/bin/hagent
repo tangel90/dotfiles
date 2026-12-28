@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # hagent: pick an agent definition with fzf and start it as its own herdr
-# agent in a new tab, run from the pane's directory. Bound to prefix+shift+a
+# agent in a new tab of the workspace named after the agent (made when
+# missing), run from the pane's directory. Bound to prefix+shift+a
 # as a popup in herdr's config.toml.
 #
 # Tab cycles the engine, shown in the prompt: claude, opencode, pi, hermes. For
@@ -123,18 +124,36 @@ while jq -e --arg n "$name" '.result.agents[] | select(.name == $n)' <<<"$agents
     name=$base$((++n))
 done
 
-# ha wants HERDR_ENV, which popups don't get (as in hp); in a popup the active
-# workspace stands in for the caller's pane, run from a shell ha finds its own.
-ws=()
-[ -n "${HERDR_ACTIVE_WORKSPACE_ID:-}" ] && ws=(--workspace "$HERDR_ACTIVE_WORKSPACE_ID")
+# Every agent gets a tab in the workspace named after it (repo-lead: <repo>-lead;
+# a numbered second one joins its first), made here when missing. A new
+# workspace comes with a shell tab, which start closes once the agent's tab is
+# there. ha wants HERDR_ENV, which popups don't get (as in hp).
+fresh_tab=
+wsid=$(herdr workspace list | jq -r --arg l "$base" 'first(.result.workspaces[] | select(.label == $l) | .workspace_id) // empty')
+if [ -z "$wsid" ]; then
+    created=$(herdr workspace create --cwd "$PWD" --label "$base" --no-focus)
+    wsid=$(jq -r .result.workspace.workspace_id <<<"$created")
+    fresh_tab=$(jq -r .result.tab.tab_id <<<"$created")
+fi
+ws=(--workspace "$wsid")
+
+# Runs the starter (ha, hoc, hpi), then closes the new workspace's shell tab.
+start() {
+    local s=0
+    HERDR_ENV=1 "$@" || s=$?
+    if [ -n "$fresh_tab" ] && [ "$(herdr tab list --workspace "$wsid" | jq '.result.tabs | length')" -gt 1 ]; then
+        herdr tab close "$fresh_tab" >/dev/null || true
+    fi
+    exit "$s"
+}
 
 # hoc runs on the host (OpenCode's lead isn't sandboxed: it ships).
 if [ "$engine" = opencode ] && [ "$agent" = repo-lead ]; then
-    HERDR_ENV=1 exec "$HOME/.local/bin/hoc" "${ws[@]}" "$name"
+    start "$HOME/.local/bin/hoc" "${ws[@]}" "$name"
 fi
 # hpi likewise (the pi lead ships too).
 if [ "$engine" = pi ] && [ "$agent" = repo-lead ]; then
-    HERDR_ENV=1 exec "$HOME/.local/bin/hpi" "${ws[@]}" "$name"
+    start "$HOME/.local/bin/hpi" "${ws[@]}" "$name"
 fi
 if [ "$engine" = opencode ]; then
     top=$(abox-git path || git rev-parse --show-toplevel 2>/dev/null) || { echo "hagent: OpenCode workers start in a git repo or worktree" >&2; read -rn1; exit 1; }
@@ -143,13 +162,13 @@ if [ "$engine" = opencode ]; then
     jq -n --arg a "$agent" '{default_agent: $a}' > .opencode/opencode.jsonc
     exclude="$(git rev-parse --git-common-dir)/info/exclude"
     grep -qx '.opencode/' "$exclude" 2>/dev/null || echo '.opencode/' >> "$exclude"
-    HERDR_ENV=1 exec "$HOME/.local/bin/ha" --host "${ws[@]}" --kind opencode --typed "$name" abox opencode --standalone
+    start "$HOME/.local/bin/ha" --host "${ws[@]}" --kind opencode --typed "$name" abox opencode --standalone
 fi
 if [ "$engine" = pi ] || [ "$engine" = hermes ]; then
     # abox makes the repo writable, or outside one just this folder. git
     # doesn't see a boxed worker's clone, abox-git does.
     top=$(abox-git path || git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
-    HERDR_ENV=1 exec "$HOME/.local/bin/ha" --host "${ws[@]}" --kind "$engine" --typed "$name" abox "$engine"
+    start "$HOME/.local/bin/ha" --host "${ws[@]}" --kind "$engine" --typed "$name" abox "$engine"
 fi
 flags=()
 [ "$key" = alt-enter ] && flags+=(--host)
@@ -165,4 +184,4 @@ if [ -n "$home" ]; then
     cd "$home"
     flags=(--host)
 fi
-HERDR_ENV=1 exec "$HOME/.local/bin/ha" "${flags[@]}" "${ws[@]}" "$name" --agent "$agent"
+start "$HOME/.local/bin/ha" "${flags[@]}" "${ws[@]}" "$name" --agent "$agent"
