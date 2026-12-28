@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""codexctx: report each Codex agent's context use and model to herdr as pane
+metadata ($ctx, $model), as occtx does for OpenCode, so Codex agents show
+$ctx in herdr's sidebar. occtx runs it on every round (occtx.service, VPS).
+
+From outside, like occtx: boxed Codex workers report no session to herdr, so a
+pane is matched to its Codex session log by working folder. Each session log
+(~/.codex/sessions for workers, ~/.codex-lead/sessions for the lead) starts
+with the session's cwd, and its last token_count event holds the last call's
+tokens and the model's context window. Context used = that call's input plus
+output tokens. The newest log whose cwd is the pane's folder wins.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+ROOTS = [os.path.join(HOME, ".codex", "sessions"), os.path.join(HOME, ".codex-lead", "sessions")]
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.join(HOME, ".cache")), "herdr-ctx")
+MAX_AGE = 3 * 86400  # only logs written in the last three days
+TAIL = 512 * 1024
+
+
+def herdr(*args):
+    r = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=20)
+    return r.stdout if r.returncode == 0 else ""
+
+
+def session_cwd(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for _ in range(5):
+                line = f.readline()
+                if not line:
+                    break
+                e = json.loads(line)
+                if e.get("type") == "session_meta":
+                    return (e.get("payload") or {}).get("cwd")
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def newest_logs():
+    """cwd -> newest session log written recently."""
+    now = time.time()
+    best = {}
+    for root in ROOTS:
+        for dirpath, _, files in os.walk(root):
+            for name in files:
+                if not name.endswith(".jsonl"):
+                    continue
+                path = os.path.join(dirpath, name)
+                try:
+                    mtime = os.stat(path).st_mtime
+                except OSError:
+                    continue
+                if now - mtime > MAX_AGE:
+                    continue
+                cwd = session_cwd(path)
+                if cwd and (cwd not in best or best[cwd][0] < mtime):
+                    best[cwd] = (mtime, path)
+    return {cwd: path for cwd, (_, path) in best.items()}
+
+
+def last_usage(path):
+    """(context percent text, model) from the end of a session log."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - TAIL))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    ctx = model = None
+    for line in reversed(lines):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        p = e.get("payload") or {}
+        if ctx is None and p.get("type") == "token_count" and p.get("info"):
+            info = p["info"]
+            last = info.get("last_token_usage") or {}
+            window = info.get("model_context_window") or 0
+            used = (last.get("input_tokens") or 0) + (last.get("output_tokens") or 0)
+            if window > 0:
+                ctx = "%02d%%" % min(100, used * 100 // window)
+        if model is None and e.get("type") == "turn_context":
+            model = p.get("model")
+        if ctx is not None and model is not None:
+            break
+    return (ctx, model or "") if ctx is not None else None
+
+
+def main():
+    os.makedirs(CACHE, exist_ok=True)
+    try:
+        agents = json.loads(herdr("agent", "list") or "{}").get("result", {}).get("agents", [])
+    except ValueError:
+        return 0
+    agents = [a for a in agents if a.get("agent") == "codex" and a.get("cwd")]
+    if not agents:
+        return 0
+    logs = newest_logs()
+    for a in agents:
+        path = logs.get(a["cwd"])
+        found = path and last_usage(path)
+        if not found:
+            continue
+        ctx, model = found
+        pane = a["pane_id"]
+        state = os.path.join(CACHE, "codex-" + re.sub(r"[^A-Za-z0-9]", "_", pane))
+        value = ctx + "|" + model
+        try:
+            if open(state).read() == value:
+                continue
+        except OSError:
+            pass
+        r = subprocess.run(["herdr", "pane", "report-metadata", pane, "--source", "codex-ctx",
+                            "--token", "ctx=" + ctx, "--token", "model=" + model],
+                           capture_output=True, timeout=20)
+        if r.returncode == 0:
+            with open(state, "w") as f:
+                f.write(value)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
