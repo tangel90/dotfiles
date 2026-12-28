@@ -1,6 +1,11 @@
 return {
     'obsidian-nvim/obsidian.nvim',
     version = '*', -- recommended, use latest release instead of latest commit
+    -- Only where the notes are: elsewhere (the factory container) it warned
+    -- "Skipping workspace 'personal'" on every Markdown file.
+    cond = function()
+        return vim.fn.isdirectory(vim.fn.expand(os.getenv 'NOTES_HOME' or '~/notes')) == 1
+    end,
     lazy = true,
     ft = 'markdown',
     keys = {
