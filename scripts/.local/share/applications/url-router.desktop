@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=URL router
+Comment=Opens each link in the browser that holds the right login (url-router)
+Exec=url-router %u
+Icon=web-browser
+Terminal=false
+NoDisplay=true
+Categories=Network;WebBrowser;
+MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;

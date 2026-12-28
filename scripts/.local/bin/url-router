@@ -1,0 +1,25 @@
+#!/bin/sh
+# url-router (desktop only): the default web browser, so links go to the
+# browser that holds the right login. Every line of ~/.config/url-router/rules
+# (untracked: it names accounts) is `PATTERN COMMAND...`; the first line whose
+# extended regex matches the URL wins and COMMAND gets the URL as its last
+# argument. Anything else opens in DEFAULT below (Zen). Blank lines and lines
+# starting with # are skipped. Example rule:
+#   ^https://github\.com/(orgs/|organizations/)?some-org([/?#]|$) chromium
+# Set as default with url-router.desktop (xdg-settings set default-web-browser).
+# herdr and terminals hand a clicked link to xdg-open without saying which pane
+# it came from, so routing goes by address, not by pane.
+DEFAULT="/opt/zen-browser-bin/zen"
+rules=${XDG_CONFIG_HOME:-$HOME/.config}/url-router/rules
+url=${1:-}
+[ -n "$url" ] || exec $DEFAULT
+if [ -f "$rules" ]; then
+    while read -r pattern command; do
+        case $pattern in ''|'#'*) continue ;; esac
+        if printf '%s\n' "$url" | grep -Eq -- "$pattern"; then
+            # shellcheck disable=SC2086 # COMMAND is meant to split into words
+            exec $command "$url"
+        fi
+    done < "$rules"
+fi
+exec $DEFAULT "$url"
