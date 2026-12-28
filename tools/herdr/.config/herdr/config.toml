@@ -192,11 +192,9 @@ height = "96%"
 
 [[keys.command]]
 key = "prefix+shift+i"
-type = "popup"
-command = "cd \"${HERDR_ACTIVE_PANE_CWD:-$HOME}\" && exec hpr"
-description = "pull requests of the pane's repo (hpr): preview, diff in nvim"
-width = "86%"
-height = "96%"
+type = "shell"              # a tab, not a popup: the diffs need the room
+command = "\"$HOME/.local/bin/mux-open\" --label prs --cwd \"${HERDR_ACTIVE_PANE_CWD:-$HOME}\" -- \"$HOME/.local/bin/hpr\""
+description = "pull requests of the pane's repo (hpr) in a new tab: preview, diff in nvim"
 
 [[keys.command]]
 key = "prefix+e"            # replaces edit_scrollback, now prefix+shift+e
