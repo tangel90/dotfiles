@@ -115,10 +115,8 @@ return {
 
       -- You'll need to check that you have the required things installed
       -- online, please don't ask me how to install them :)
-      ensure_installed = {
-        -- Update this to ensure that you have the debuggers for the langs you want
-        'delve',
-      },
+      -- delve, the Go debugger, is built with Go: only where go exists.
+      ensure_installed = vim.fn.executable 'go' == 1 and { 'delve' } or {},
     }
 
     -- Basic debugging keymaps, feel free to change to your liking!

@@ -58,8 +58,6 @@ vim.opt.conceallevel = 2
 -- Show which line your cursor is on
 vim.opt.cursorline = true
 
-vim.g.OmniSharp_server_use_net6 = 1
-
 vim.g.snow_session_cmd = 'SNOW_SESSION_FIFO=%s /home/thomas/projects/report-data-store/dbt-core/scripts/snow_session.py tst'
 
 vim.g.deprecation_warnings = false
@@ -71,10 +69,6 @@ vim.g.bigfile_size = 1024 * 1024 * 1.5 -- 1.5 MB
 -- Show the current document symbols location from Trouble in lualine
 vim.g.trouble_lualine = true
 
--- Set Environment Variables
-vim.env.DOTNET_ROOT = os.getenv 'HOME' .. '/.dotnet'
-vim.env.PATH = os.getenv 'PATH' .. ':' .. os.getenv 'HOME' .. '/.dotnet:' .. os.getenv 'HOME' .. '/.dotnet/tools'
-vim.g.OmniSharp_server_use_net6 = 1
 
 -- Set <space> as the leader key
 -- See `:help mapleader`

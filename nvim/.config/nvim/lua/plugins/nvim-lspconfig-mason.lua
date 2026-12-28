@@ -270,69 +270,17 @@ return { -- LSP Configuration & Plugins
             --
             -- But for many setups, the LSP (`tsserver`) will work just fine
             -- tsserver = {},
-            omnisharp = {
-                filetypes = { 'cs', 'csx' },
-                -- cmd = { 'dotnet' },
-
-                settings = {
-                    FormattingOptions = {
-                        -- Enables support for reading code style, naming convention and analyzer
-                        -- settings from .editorconfig.
-                        EnableEditorConfigSupport = true,
-                        -- Specifies whether 'using' directives should be grouped and sorted during
-                        -- document formatting.
-                        OrganizeImports = nil,
-                    },
-                    MsBuild = {
-                        -- If true, MSBuild project system will only load projects for files that
-                        -- were opened in the editor. This setting is useful for big C# codebases
-                        -- and allows for faster initialization of code navigation features only
-                        -- for projects that are relevant to code that is being edited. With this
-                        -- setting enabled OmniSharp may load fewer projects and may thus display
-                        -- incomplete reference lists for symbols.
-                        LoadProjectsOnDemand = nil,
-                    },
-                    RoslynExtensionsOptions = {
-                        -- Enables support for roslyn analyzers, code fixes and rulesets.
-                        EnableAnalyzersSupport = nil,
-                        -- Enables support for showing unimported types and unimported extension
-                        -- methods in completion lists. When committed, the appropriate using
-                        -- directive will be added at the top of the current file. This option can
-                        -- have a negative impact on initial completion responsiveness,
-                        -- particularly for the first few completion sessions after opening a
-                        -- solution.
-                        EnableImportCompletion = nil,
-                        -- Only run analyzers against open files when 'enableRoslynAnalyzers' is
-                        -- true
-                        AnalyzeOpenDocumentsOnly = nil,
-                    },
-                    Sdk = {
-                        -- Specifies whether to include preview versions of the .NET SDK when
-                        -- determining which version to use for project loading.
-                        IncludePrereleases = true,
-                    },
-                },
-                keys = {
-                    {
-                        'gd',
-                        function()
-                            require('omnisharp_extended').telescope_lsp_definitions()
-                        end,
-                        desc = 'Goto Definition',
-                    },
-                },
-                enable_roslyn_analyzers = true,
-                organize_imports_on_format = true,
-                enable_import_completion = true,
-            },
         }
 
         require('mason').setup()
 
-        -- OmniSharp needs .NET: without dotnet, mason retried and failed to
-        -- install it at every start (the VPS, 2026-12-29).
-        if vim.fn.executable 'dotnet' == 0 then
-            servers.omnisharp = nil
+        -- Mason builds these with Go. Without go (the factory container) it
+        -- retried and failed to install them at every start; they aren't
+        -- needed there (2026-12-29).
+        if vim.fn.executable 'go' == 0 then
+            servers.gopls = nil
+            servers.jqls = nil
+            servers.sqls = nil
         end
 
         local ensure_installed = vim.tbl_keys(servers or {})
@@ -340,7 +288,6 @@ return { -- LSP Configuration & Plugins
             'stylua', -- Used to format Lua code
             -- 'black', -- Used to format python code
             'ruff', -- Used to format python code
-            'jqls',
             'prettier', -- cli formatter
             'prettierd', -- daemon version of prettier (means it runs in the background and thus has better performance)
             'ast-grep',
@@ -354,6 +301,9 @@ return { -- LSP Configuration & Plugins
             'markdown-toc',
             -- 'netcoredbg',
         })
+        if vim.fn.executable 'go' == 1 then
+            table.insert(ensure_installed, 'jqls')
+        end
         require('mason-tool-installer').setup { ensure_installed = ensure_installed }
 
         require('mason-lspconfig').setup {}
