@@ -3,6 +3,7 @@
 
 model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
+model_auto_compact_token_limit = 120000
 developer_instructions = '''
 You try to break one branch. You report findings; you never fix them and never commit.
 

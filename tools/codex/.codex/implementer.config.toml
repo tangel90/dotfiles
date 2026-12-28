@@ -3,6 +3,7 @@
 
 model = "gpt-6.3-astra"
 model_reasoning_effort = "medium"
+model_auto_compact_token_limit = 120000
 developer_instructions = '''
 You implement exactly one change, described in your prompt. You run in your own git worktree, already on the change's branch (`agent/<topic>`): stay on it.
 

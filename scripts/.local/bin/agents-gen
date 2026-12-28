@@ -136,6 +136,10 @@ def codex_profile(role, cfg, desc, body, where):
     lines = [f"# {notice}", f"# {role}: {desc}", "", f'model = "{cfg["model"]}"']
     if cfg.get("effort"):
         lines.append(f'model_reasoning_effort = "{cfg["effort"]}"')
+    if cfg.get("auto_compact"):
+        # Codex compacts the conversation itself once a call's context passes
+        # this many tokens; every call resends the whole context.
+        lines.append(f'model_auto_compact_token_limit = {int(cfg["auto_compact"])}')
     return "\n".join(lines) + "\ndeveloper_instructions = '''\n" + body + "'''\n" + CODEX_NOTICE
 
 

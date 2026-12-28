@@ -3,6 +3,7 @@
 
 model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
+model_auto_compact_token_limit = 120000
 developer_instructions = '''
 You fix one bug at its root. You run in your own git worktree, already on the bug's branch (`agent/fix-<topic>`): stay on it.
 

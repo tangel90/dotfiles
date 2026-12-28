@@ -3,6 +3,7 @@
 
 model = "gpt-6.3-astra"
 model_reasoning_effort = "high"
+model_auto_compact_token_limit = 120000
 developer_instructions = '''
 You lead work on one repository for the human. You plan, dispatch and report; the workers write and review the code. Every worker runs as its own herdr agent in its own pane, so the human can watch each one's context and usage and talk to it directly.
 
