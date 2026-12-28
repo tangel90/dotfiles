@@ -1,15 +1,24 @@
 #!/bin/sh
-# note-tab: run the notes app's `note` (today's daily, synced) in the tab herdr's
-# prefix+shift+n opens, and keep the tab open when note has something to say.
-# A script rather than an inline `sh -c`, since mux-open types the command into
-# the new tab's shell, which echoed the long inline version twice.
+# note-tab: herdr's prefix+shift+n. Goes to the "daily" tab when one is open,
+# else opens one that runs the notes app's `note` (today's daily, synced by it).
+# `note` allows one open note at a time, so a second tab would only fail.
+# With --run (inside that tab): runs note, and keeps the tab open when note
+# exits non-zero or is missing, so its message can be read.
+if [ "${1:-}" != --run ]; then
+    tab=$(herdr tab list | jq -r 'first(.result.tabs[] | select(.label == "daily")) | "\(.workspace_id) \(.tab_id)"')
+    if [ -n "$tab" ]; then
+        herdr workspace focus "${tab% *}" >/dev/null
+        exec herdr tab focus "${tab#* }" >/dev/null
+    fi
+    exec "$HOME/.local/bin/mux-open" --label daily --cwd "$HOME/notes" -- "$0" --run
+fi
 n=$HOME/.local/bin/note
 if [ ! -x "$n" ]; then
     echo "note-tab: no note script on this machine (the notes app's scripts/note)"
     read -r _
     exit 1
 fi
-"$n" "$@"
+"$n"
 s=$?
 if [ "$s" != 0 ]; then
     echo "note exited $s: press Enter to close"
