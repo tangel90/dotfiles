@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""heavy-run: run a heavy test command alone on this machine, at low priority.
+"""heavy-run: run a heavy test command at low priority, two at a time on this machine.
 
-    heavy-run [--wait MINUTES] [--] COMMAND [ARGS...]
+    heavy-run [--alone] [--wait MINUTES] [--] COMMAND [ARGS...]
 
 Every repo wraps its heavy tests in this command. All of them take the same
-lock, ~/.cache/heavy-run.lock (abox makes ~/.cache writable, so boxed agents
-share it), so one heavy run works at a time and the others queue. A waiting
-run says on stderr who holds the lock. After --wait minutes (default
-$HEAVY_RUN_WAIT, else 120) it gives up with exit status 75 and has run
-nothing. Otherwise the exit status is the command's, 128+N if signal N
+locks in ~/.cache (abox makes it writable, so boxed agents share them), so
+two heavy runs work at a time and the others queue, in the order they came.
+--alone waits for both places and runs with no other heavy run beside it;
+nobody overtakes it while it waits. A waiting run says on stderr whom it
+waits for. After --wait minutes (default $HEAVY_RUN_WAIT, else 120), in the
+queue and at the places together, it gives up with exit status 75 and has
+run nothing. Otherwise the exit status is the command's, 128+N if signal N
 killed it.
 
-- The lock is flock(2) on a descriptor only this process has, so the kernel
+- Three lock files: heavy-run.lock and heavy-run.lock.2 are the two places,
+  heavy-run.lock.queue is the line in front of them. A run holds the queue
+  until it has its place (--alone: both). heavy-run.lock is the one lock of
+  the older version, so a copy of that still counts as one of the two.
+- A lock is flock(2) on a descriptor only this process has, so the kernel
   frees it when this process ends, however it ends: no stale lock to clean
   up. The command does not inherit it, so a daemon it leaves behind (a
   browser, say) can't keep everyone else waiting.
@@ -20,12 +26,14 @@ killed it.
 - The command runs with nice 10 and idle I/O priority. dockerd starts
   containers, not the command, so they don't inherit that: give them
   `--cgroup-parent user.slice --cpu-shares 50` (homelab README, Heavy tests).
-- A heavy-run inside a heavy-run just runs its command (HEAVY_RUN_HELD).
-- Boxed agents can write the lock file, so its content is untrusted: a
+- A heavy-run inside a heavy-run just runs its command (HEAVY_RUN_HELD), so
+  --alone has to be on the outermost one; inside one that isn't, it warns.
+- Boxed agents can write the lock files, so their content is untrusted: a
   symlink or anything but a regular file is refused, and control characters
   are replaced before it is shown.
 
-HEAVY_RUN_LOCK names another lock file; only the test uses it.
+HEAVY_RUN_LOCK names another first lock file, the other two beside it; only
+the test uses it.
 """
 
 import argparse
@@ -80,42 +88,89 @@ def open_lock(path):
 
 def holder(fd):
     text = os.pread(fd, 1000, 0).decode("utf-8", "replace").strip()
-    return "".join(c if c.isprintable() else " " for c in text) or "an unnamed run"
+    return "".join(c if c.isprintable() else " " for c in text)
 
 
-def take(fd, minutes):
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return True
-    except BlockingIOError:
-        pass
-    # A blocking flock in a thread keeps our place in the kernel's queue;
-    # polling would let a later run overtake us.
-    got = threading.Event()
+def write_name(fd, name):
+    os.ftruncate(fd, 0)
+    os.pwrite(fd, name.encode("utf-8", "replace"), 0)
 
-    def block():
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        got.set()
 
-    threading.Thread(target=block, daemon=True).start()
-    start = time.monotonic()
-    deadline = start + minutes * 60
-    shown, shown_at = None, 0
-    while True:
-        now = time.monotonic()
-        # A moment first, so the holder has written its name.
-        if got.wait(min(TICK if shown else 0.3, max(0, deadline - now))):
-            say(f"got the lock after {(time.monotonic() - start) / 60:.1f} min")
+def names(fds):
+    """Who the lock files name, each run once."""
+    found = {}
+    for text in map(holder, fds):
+        who = text.split(", since ")[0].removesuffix(")").removesuffix(", alone")
+        if text:
+            found.setdefault(who, text)
+    return " and ".join(found.values()) or "an unnamed run"
+
+
+class Waiter:
+    """One run's way to its locks: one limit for all its waiting."""
+
+    def __init__(self, minutes):
+        self.minutes = minutes
+        self.start = time.monotonic()
+        self.shown, self.shown_at = None, 0
+
+    def take(self, fds, count, name, watch):
+        """Lock `count` of fds, whichever free up first, and write name()
+        into each. While waiting, show who the `watch` files name. Returns
+        False at the limit."""
+        got = []
+        gave_up = False
+        mutex = threading.Lock()
+        done = threading.Event()
+
+        def won(fd):
+            with mutex:
+                if gave_up or len(got) == count:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                    return
+                got.append(fd)
+                write_name(fd, name())
+                if len(got) == count:
+                    done.set()
+
+        def block(fd):
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            won(fd)
+
+        for fd in fds:
+            if len(got) < count:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                won(fd)
+        if done.is_set():
             return True
-        who, now = holder(fd), time.monotonic()
-        if now >= deadline:
-            say(f"gave up after {minutes:g} min, the command did NOT run. "
-                f"The lock {LOCK} is still held by {who}. "
-                "Try again later, or wait longer with --wait MINUTES or HEAVY_RUN_WAIT.")
-            return False
-        if who != shown or now - shown_at >= REMIND:
-            say(f"waiting for {who}; {(now - start) / 60:.0f} of at most {minutes:g} min")
-            shown, shown_at = who, now
+        # A blocking flock in a thread keeps our place in the kernel's queue;
+        # polling would let a later run, or an old heavy-run, overtake us. A
+        # thread still blocked when we have enough lets go as soon as it wins.
+        for fd in fds:
+            if fd not in got:
+                threading.Thread(target=block, args=(fd,), daemon=True).start()
+        deadline = self.start + self.minutes * 60
+        while True:
+            now = time.monotonic()
+            # A moment first, so the holder has written its name.
+            if done.wait(min(TICK if self.shown else 0.3, max(0, deadline - now))):
+                return True
+            now = time.monotonic()
+            with mutex:
+                who = names([fd for fd in watch if fd not in got])
+                if now >= deadline:
+                    gave_up = True
+            if gave_up:
+                say(f"gave up after {self.minutes:g} min, the command did NOT run. "
+                    f"Still waiting for {who} (locks {LOCK}*). "
+                    "Try again later, or wait longer with --wait MINUTES or HEAVY_RUN_WAIT.")
+                return False
+            if who != self.shown or now - self.shown_at >= REMIND:
+                say(f"waiting for {who}; {(now - self.start) / 60:.0f} of at most {self.minutes:g} min")
+                self.shown, self.shown_at = who, now
 
 
 def lower_priority():
@@ -124,7 +179,7 @@ def lower_priority():
         subprocess.run(["ionice", "-c3", "-p", str(os.getpid())], check=False)
 
 
-def run(command):
+def run(command, held):
     me = os.getpid()
     libc = ctypes.CDLL(None, use_errno=True)
 
@@ -149,7 +204,7 @@ def run(command):
     signal.signal(signal.SIGINT, lambda *_: None)
     try:
         child = subprocess.Popen(command, preexec_fn=child_setup,
-                                 env={**os.environ, "HEAVY_RUN_HELD": "1"})
+                                 env={**os.environ, "HEAVY_RUN_HELD": held})
     except OSError as e:
         say(f"can't run {command[0]}: {e.strerror}")
         return 127 if isinstance(e, FileNotFoundError) else 126
@@ -168,7 +223,9 @@ def minutes_arg(text):
 
 def main():
     p = argparse.ArgumentParser(prog="heavy-run", description="Run a heavy test command "
-                                "alone on this machine, at low priority.")
+                                "at low priority, two at a time on this machine.")
+    p.add_argument("--alone", action="store_true",
+                   help="run with no other heavy run beside this one")
     p.add_argument("--wait", type=minutes_arg, metavar="MINUTES",
                    default=os.environ.get("HEAVY_RUN_WAIT") or "120",
                    help="give up after this long in the queue (default: $HEAVY_RUN_WAIT, else 120)")
@@ -177,28 +234,49 @@ def main():
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         p.error("no command given")
-    if os.environ.get("HEAVY_RUN_HELD"):
+    held = os.environ.get("HEAVY_RUN_HELD")
+    if held:
+        if args.alone and held != "alone":
+            say("--alone has no effect inside a heavy run that isn't alone; "
+                "put it on the outer one")
         try:
             os.execvp(command[0], command)
         except OSError as e:
             say(f"can't run {command[0]}: {e.strerror}")
             return 127 if isinstance(e, FileNotFoundError) else 126
-    try:
-        fd = open_lock(LOCK)
-    except OSError as e:
-        say(f"can't open the lock {LOCK}: {e.strerror or e}. The command did NOT run.")
-        return EX_TEMPFAIL
+    fds = []
+    for path in (LOCK, LOCK + ".2", LOCK + ".queue"):
+        try:
+            fds.append(open_lock(path))
+        except OSError as e:
+            say(f"can't open the lock {path}: {e.strerror or e}. The command did NOT run.")
+            return EX_TEMPFAIL
+    *slots, queue = fds
     me = describe()
-    if not take(fd, args.wait):
-        return EX_TEMPFAIL
-    me += time.strftime(", since %Y-%m-%d %H:%M:%S)")
-    os.ftruncate(fd, 0)
-    os.pwrite(fd, me.encode("utf-8", "replace"), 0)
-    lower_priority()
+    alone = ", alone" if args.alone else ""
+    waiter = Waiter(args.wait)
     try:
-        return run(command)
+        if not waiter.take([queue], 1, lambda: f"{me}{alone})", fds):
+            return EX_TEMPFAIL
+        if not waiter.take(slots, 2 if args.alone else 1,
+                           lambda: me + time.strftime(", since %Y-%m-%d %H:%M:%S") + f"{alone})",
+                           slots):
+            return EX_TEMPFAIL
+        os.ftruncate(queue, 0)
+        fcntl.flock(queue, fcntl.LOCK_UN)
+        if waiter.shown:
+            say(f"got the lock after {(time.monotonic() - waiter.start) / 60:.1f} min")
+        lower_priority()
+        return run(command, "alone" if args.alone else "1")
     finally:
-        os.ftruncate(fd, 0)
+        forget(fds, me)
+
+
+def forget(fds, me):
+    """Take our name out of the lock files, and nobody else's."""
+    for fd in fds:
+        if holder(fd).startswith((me + ",", me + ")")):
+            os.ftruncate(fd, 0)
 
 
 LOCK = os.environ.get("HEAVY_RUN_LOCK") or os.path.expanduser("~/.cache/heavy-run.lock")
