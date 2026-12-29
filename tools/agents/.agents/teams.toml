@@ -43,6 +43,11 @@ label = "Opus"
 model = "opus"
 label = "Opus"
 
+# Reads reports and passes requests on, woken many times a day: Sonnet.
+[claude.roles.coordinator]
+model = "sonnet"
+label = "Sonnet"
+
 [claude.roles.tutor]
 model = "opus"
 label = "Opus"

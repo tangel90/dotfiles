@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for stopped leads every 2 minutes (VPS)
+# Enable on the VPS only: systemctl --user enable --now coord-watch.timer
+
+[Timer]
+OnCalendar=*:0/2
+RandomizedDelaySec=10
+
+[Install]
+WantedBy=timers.target
