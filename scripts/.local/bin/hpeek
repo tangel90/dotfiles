@@ -7,13 +7,23 @@ asking because it only reads a pane that
   - holds a running agent (not a shell), found by its herdr name, and
   - works in <repo>/.claude/worktrees/, where <repo> is the folder of the agent
     in the calling pane (HERDR_PANE_ID, so `cd` doesn't change it).
-A worker, whose own folder is a worktree, is refused. LINES: 1-500, default 60.
+A worker, whose own folder is a worktree, is refused.
+
+The coordinator (the agent of that name, in ~/coordinator on the VPS) reads
+the leads instead, since 2026-12-29 at Thomas's wish: a running agent whose
+name ends in -lead, and `hpeek factory:NAME` for one in the factory container,
+over ssh. No workers, no shells. LINES: 1-500, default 60.
 `hpeek --check TARGET` (a name or pane id) only says whether it would read it.
 """
 import json
 import os
+import re
 import subprocess
 import sys
+
+
+LEAD = re.compile(r"[a-z][a-z0-9_-]{0,26}-lead")
+FACTORY = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "factory"]
 
 
 def die(msg):
@@ -24,18 +34,45 @@ def inside(path, folder):
     return bool(path) and os.path.realpath(path).startswith(folder + os.sep)
 
 
-def worker_of_caller(target):
-    """The agent named or in pane TARGET, if it is a worker of the caller's repo."""
-    out = subprocess.run(["herdr", "agent", "list"], capture_output=True, text=True)
+def list_agents(cmd):
+    out = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if out.returncode:
         die(f"herdr agent list failed: {out.stderr.strip()}")
-    agents = json.loads(out.stdout)["result"]["agents"]
+    return json.loads(out.stdout)["result"]["agents"]
+
+
+def lead_for_coordinator(agents, target):
+    """The lead named or in pane TARGET; in the factory with "factory:" before it."""
+    where, colon, name = target.partition(":")
+    remote = where == "factory" and colon
+    if remote:
+        target, agents = name, list_agents([*FACTORY, "~/.local/bin/herdr agent list"])
+    found = [a for a in agents if target in (a.get("name"), a.get("pane_id"))]
+    if len(found) != 1:
+        die(f"{len(found)} agents named {target}")
+    lead = found[0]
+    if not LEAD.fullmatch(lead.get("name") or ""):
+        die(f"{target} isn't a lead; the coordinator reads only agents named ...-lead")
+    if not lead.get("agent"):
+        die(f"no agent runs in {target}'s pane any more")
+    # The container is untrusted, and its pane id goes into a command line.
+    if not re.fullmatch(r"[A-Za-z0-9]+:[A-Za-z0-9]+", lead.get("pane_id") or ""):
+        die(f"{target} has no usable pane id")
+    return {**lead, "remote": bool(remote)}
+
+
+def worker_of_caller(target):
+    """The agent named or in pane TARGET, if the caller may read it: a worker of
+    its repo, or for the coordinator a lead."""
+    agents = list_agents(["herdr", "agent", "list"])
 
     pane = os.environ.get("HERDR_PANE_ID")
     caller = next((a for a in agents if pane and a.get("pane_id") == pane), None)
     if not caller or not caller.get("cwd"):
         die("run it from an agent's own herdr pane")
     repo = os.path.realpath(caller["cwd"])
+    if caller.get("name") == "coordinator" and repo == os.path.realpath(os.path.expanduser("~/coordinator")):
+        return lead_for_coordinator(agents, target)
     # A main checkout has a .git folder; a worktree has a .git file.
     if not os.path.isdir(os.path.join(repo, ".git")):
         die(f"{repo} isn't a repo's main checkout; only its lead can read workers")
@@ -70,8 +107,11 @@ def main():
     if not (lines.isascii() and lines.isdigit() and 1 <= int(lines) <= 500):
         die("LINES must be a number from 1 to 500")
     worker = worker_of_caller(name)
-    sys.exit(subprocess.run(
-        ["herdr", "agent", "read", worker["pane_id"], "--lines", lines]).returncode)
+    if worker.get("remote"):
+        cmd = [*FACTORY, f"~/.local/bin/herdr agent read {worker['pane_id']} --lines {lines}"]
+    else:
+        cmd = ["herdr", "agent", "read", worker["pane_id"], "--lines", lines]
+    sys.exit(subprocess.run(cmd, stdin=subprocess.DEVNULL).returncode)
 
 
 if __name__ == "__main__":

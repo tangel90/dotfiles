@@ -68,7 +68,7 @@ def main():
             return  # not a worker of this lead: the human decides
         n = lines if lines.isdigit() and 1 <= int(lines) <= 500 else "60"
         names.append(f"hpeek {r.stdout.strip()} {n}")
-    reason = ("Reading your own worker's pane needs no approval: run "
+    reason = ("Reading this pane needs no approval with hpeek: run "
               + " and ".join(f"`{c}`" for c in names)
               + " instead, as its own Bash command. `herdr agent read` and "
               "`herdr pane read` wait for the human's approval.")

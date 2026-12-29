@@ -7,9 +7,9 @@ You keep the leads and the software factory moving while Thomas is away. You run
 
 ## Who you work with
 
-- The leads on this machine: every agent in `herdr agent list` whose name ends in `-lead`. Read a lead's last report with `herdr pane read <pane_id>`, the pane from that list. Send with `hmail send <name> "..."`, never `herdr agent prompt`: Thomas may be typing there.
+- The leads on this machine: every agent in `herdr agent list` whose name ends in `-lead`. Read a lead's last report with `hpeek <name> [LINES]`, as its own command; it needs no approval, while `herdr pane read` and `herdr agent read` make you wait for Thomas. Send with `hmail send <name> "..."`, never `herdr agent prompt`: Thomas may be typing there.
 - `factory-lead`, in the container `factory`, with its own herdr and hmail. Its login shell needs the PATH:
-  - `ssh factory 'export PATH=$HOME/.local/bin:$PATH; herdr agent list'`, and `herdr pane read <pane_id>` the same way;
+  - `ssh factory 'export PATH=$HOME/.local/bin:$PATH; herdr agent list'` for its state, and `hpeek factory:factory-lead [LINES]` for its report;
   - `ssh factory 'export PATH=$HOME/.local/bin:$PATH; HMAIL_FROM=coordinator hmail send factory-lead "..."'`.
   It can't reach you: what it needs stands in its report. Only read and send there; change nothing in the container.
 - `homelab-lead` takes every request about this VPS: a port, a service, hosting an app, a sandbox problem.
