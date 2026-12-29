@@ -589,7 +589,7 @@ def cmd_daemon(_):
 def main():
     cmds = {"send": cmd_send, "take": cmd_take, "list": cmd_list, "daemon": cmd_daemon}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
-        sys.exit(__doc__.split("\n\n")[0].split("\n", 1)[1])
+        sys.exit("usage:\n" + __doc__.split("\n\n")[1])
     try:
         cmds[sys.argv[1]](sys.argv[2:])
     except RuntimeError as e:
