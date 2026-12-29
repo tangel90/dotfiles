@@ -10,6 +10,11 @@ and has been still for STILL seconds (blocked on a dialog: BLOCKED). So a lead
 Thomas is talking with doesn't wake it, and an idle night costs nothing. Each
 stop is reported once. herdr counts them: completion_seq, state_change_seq.
 
+Once a day, after BATCH_HOUR, it also looks at the projects' collection tickets
+("Small fixes and nits, batch N"): one that is ready, not started and due (an
+open item BATCH_AGE days old, or BATCH_ITEMS open ones) is named in a mail, and
+again a week later if it is still waiting. The leads' own rule has no timer.
+
 The container is untrusted: of its answer only names and states of the
 expected form are used, marked "factory:", never any text.
 """
@@ -19,12 +24,17 @@ import re
 import subprocess
 import sys
 import time
+from datetime import date, datetime
 from pathlib import Path
 
 STILL = 10 * 60
 BLOCKED = 3 * 60
 UNREACHABLE = 30 * 60  # the factory gone for this long is worth one line
 MAX_DAY = 40           # mails in 24 hours, against two agents waking each other
+BATCH_HOUR = 9
+BATCH_AGE = 7
+BATCH_ITEMS = 8
+PROJECTS = Path.home() / "projects"
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "coord-watch" / "state.json"
 LEAD = re.compile(r"[a-z][a-z0-9_-]{0,26}-lead")
 LIST = {
@@ -50,6 +60,31 @@ def stop_of(agent):
     if status not in ("idle", "done", "blocked") or not isinstance(seq, int):
         return None
     return f"{'blocked' if status == 'blocked' else 'stopped'} {seq}"
+
+
+def due_batches(today):
+    """(project, ticket id, open items, age of the oldest in days) per due batch."""
+    due = []
+    for f in sorted(PROJECTS.glob("*/tickets/*-small-fixes-*.md")):
+        project, tid = f.parent.parent.name, re.match(r"[A-Z]+-\d+", f.name)
+        if not tid or not re.fullmatch(r"[a-z0-9-]+", project):
+            continue
+        try:
+            text = f.read_text(errors="replace")
+        except OSError:
+            continue
+        if not re.search(r"^Status:\s*ready-for-agent\s*$", text, re.M):
+            continue
+        ages, items = [0], 0
+        for day in re.findall(r"^\s*- \[ \] \(?(\d{4}-\d\d-\d\d)", text, re.M):
+            items += 1
+            try:
+                ages.append((today - date.fromisoformat(day)).days)
+            except ValueError:
+                pass
+        if items >= BATCH_ITEMS or max(ages) >= BATCH_AGE:
+            due.append((project, tid[0], items, max(ages)))
+    return due
 
 
 def main():
@@ -90,9 +125,20 @@ def main():
             if stop and stop != rec["told"] and now - rec["since"] >= wait:
                 due.append(rec)
                 lines.append(f"{where}{name} {stop.split()[0]}")
+    text = "Stopped since you last looked: " + ", ".join(lines) + "." if lines else ""
+    batches, clock = state.setdefault("batches", {}), datetime.fromtimestamp(now)
+    look = present and clock.hour >= BATCH_HOUR and state.get("batch_day") != str(clock.date())
+    named = []
+    if look or dry:
+        for project, tid, items, age in due_batches(clock.date()):
+            if now - batches.get(tid, 0) >= BATCH_AGE * 86400 - 3600:
+                named.append(tid)
+                text += f" Batch of small fixes due: {tid} in {project}, {items} open, oldest {age} days."
+        text = text.strip()
     sent[:] = [t for t in sent if now - t < 86400]
-    if lines and present:
-        text = "Stopped since you last looked: " + ", ".join(lines) + "."
+    if look and not named:
+        state["batch_day"] = str(clock.date())
+    if text and present:
         if dry:
             print(text)
         elif len(sent) >= MAX_DAY:
@@ -103,6 +149,9 @@ def main():
             sent.append(now)
             for rec in due:
                 rec["told"] = rec.get("stop", True)
+            batches.update(dict.fromkeys(named, now))
+            if look:
+                state["batch_day"] = str(clock.date())
     if not dry:
         STATE.parent.mkdir(parents=True, exist_ok=True)
         tmp = STATE.with_suffix(".tmp")
