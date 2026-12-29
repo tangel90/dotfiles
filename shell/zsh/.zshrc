@@ -3,15 +3,24 @@
 # timed out (pinentry-timeout 6). ssh-add -T makes a test signature: silent when
 # the key is unlocked, a prompt when it isn't. The key then stays unlocked until
 # shutdown (max-cache-ttl-ssh). Only the desktop has this key.
+# A missed prompt (another login window took focus) asks again, as often as
+# needed, and herdr waits: with the key locked, herdr's logins fail and the
+# VPS's sshd blocks the desktop for a while (PerSourcePenalties). The old three
+# quick retries failed at once after a timeout, without a prompt.
 unlock_vps_key() {
-    local pub=~/.ssh/hostinger_vps.pub try
+    local pub=~/.ssh/hostinger_vps.pub key
     [[ -t 0 && -r $pub ]] || return 0
     local -x GPG_TTY=$TTY SSH_AUTH_SOCK=$(gpgconf --list-dirs agent-ssh-socket)
-    gpg-connect-agent updatestartuptty /bye &> /dev/null
-    for try in 1 2 3; do
+    while true; do
+        gpg-connect-agent updatestartuptty /bye &> /dev/null
         ssh-add -T $pub &> /dev/null && return 0
+        read -sk1 "key?VPS key still locked. Enter: ask again, s: skip "
+        print
+        if [[ $key == [sS] ]]; then
+            print "Unlock it later with: ssh vps true"
+            return 0
+        fi
     done
-    print "VPS key still locked; unlock it later with: ssh vps true"
 }
 
 # multiplexer init: herdr (launches or attaches its persistent session), tmux
