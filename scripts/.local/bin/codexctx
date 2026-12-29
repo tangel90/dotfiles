@@ -97,15 +97,43 @@ def last_usage(path):
     return (ctx, model or "") if ctx is not None else None
 
 
+def restore_names(agents, everyone):
+    """Give a Codex pane that lost its agent name the pane's label back.
+
+    Codex's /new (the lead's fresh conversation after each ticket) registers
+    a new session with herdr without the name `hcx` or `lead start` gave it,
+    and hmail and `herdr agent prompt` address agents by that name: mail to
+    the lead waited for hours. The label (set by `ha`) survives, so it is
+    copied back, unless another agent already has that name.
+    """
+    taken = {a.get("name") for a in everyone if a.get("name")}
+    for a in agents:
+        if a.get("name"):
+            continue
+        try:
+            pane = json.loads(herdr("pane", "get", a["pane_id"]) or "{}").get("result", {}).get("pane", {})
+        except ValueError:
+            continue
+        label = pane.get("label") or ""
+        if not label or label in taken or not re.fullmatch(r"[A-Za-z0-9._-]+", label):
+            continue
+        r = subprocess.run(["herdr", "agent", "rename", a["pane_id"], label], capture_output=True, timeout=20)
+        if r.returncode == 0:
+            taken.add(label)
+            a["name"] = label
+
+
 def main():
     os.makedirs(CACHE, exist_ok=True)
     try:
         agents = json.loads(herdr("agent", "list") or "{}").get("result", {}).get("agents", [])
     except ValueError:
         return 0
+    everyone = agents
     agents = [a for a in agents if a.get("agent") == "codex" and a.get("cwd")]
     if not agents:
         return 0
+    restore_names(agents, everyone)
     logs = newest_logs()
     for a in agents:
         path = logs.get(a["cwd"])
