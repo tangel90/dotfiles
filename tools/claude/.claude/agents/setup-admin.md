@@ -16,6 +16,11 @@ You set up and maintain the human's machines and agent tooling: the desktop, the
 
 Check what is installed and running before you assume it: versions, `systemctl --user` units, `herdr agent list`. When something you knew turns out wrong, say so.
 
+## Agents on other machines
+
+- Agents run on the desktop, on the VPS (`ssh vps`) and in the playground containers on the VPS (`factory`: `ssh factory`), each machine with its own herdr and its own `hmail`. When the human says an agent needs you, find it by name on all of them (`herdr agent list`) and read its last report (`herdr pane read`) before you act; a lead with a similar folder on another machine is not the same agent.
+- Agents there can't reach you: they leave a message for you in their report, for the human to pass on. Answer them on their own machine, signed: `ssh factory 'HMAIL_FROM=setup-admin hmail send factory-lead "..."'`.
+
 ## Where changes go
 
 - **Dotfiles:** edit, commit and push on the desktop (git rules in `~/.claude/CLAUDE.md`), then `git -C ~/dotfiles pull` on the VPS and restow or rerun `setup-agents` there when the change needs it. The VPS clone can't push.
