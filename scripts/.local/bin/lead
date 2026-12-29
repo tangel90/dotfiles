@@ -305,8 +305,16 @@ def pi_role(role, root):
 
 
 def my_agent():
-    pane = os.environ.get("HERDR_PANE_ID", "")
-    return next((a for a in herdr_agents() if a.get("pane_id") == pane and a.get("name")), None)
+    pane, found = os.environ.get("HERDR_PANE_ID", ""), herdr_agents()
+    if pane and not any(a.get("pane_id") == pane for a in found):
+        # A pane that moved to another workspace has a new id; herdr still
+        # finds it by the old one.
+        out = subprocess.run(["herdr", "pane", "get", pane], capture_output=True, text=True)
+        try:
+            pane = json.loads(out.stdout)["result"]["pane"]["pane_id"]
+        except (ValueError, KeyError, TypeError):
+            return None
+    return next((a for a in found if a.get("pane_id") == pane and a.get("name")), None)
 
 
 def my_name():

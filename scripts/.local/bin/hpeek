@@ -41,6 +41,19 @@ def list_agents(cmd):
     return json.loads(out.stdout)["result"]["agents"]
 
 
+def own_pane():
+    """The calling pane's id now: HERDR_PANE_ID keeps the old one after a pane
+    moved to another workspace, and herdr still finds the pane by it."""
+    pane = os.environ.get("HERDR_PANE_ID")
+    if not pane:
+        return None
+    out = subprocess.run(["herdr", "pane", "get", pane], capture_output=True, text=True)
+    try:
+        return json.loads(out.stdout)["result"]["pane"]["pane_id"]
+    except (ValueError, KeyError, TypeError):
+        return pane
+
+
 def lead_for_coordinator(agents, target):
     """The lead named or in pane TARGET; in the factory with "factory:" before it."""
     where, colon, name = target.partition(":")
@@ -66,7 +79,7 @@ def worker_of_caller(target):
     its repo, or for the coordinator a lead."""
     agents = list_agents(["herdr", "agent", "list"])
 
-    pane = os.environ.get("HERDR_PANE_ID")
+    pane = own_pane()
     caller = next((a for a in agents if pane and a.get("pane_id") == pane), None)
     if not caller or not caller.get("cwd"):
         die("run it from an agent's own herdr pane")

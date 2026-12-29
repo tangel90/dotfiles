@@ -96,7 +96,15 @@ def own_name(agent_list=None):
     pane = os.environ.get("HERDR_PANE_ID")
     if not pane:
         return None
-    for a in agent_list if agent_list is not None else agents():
+    alist = agent_list if agent_list is not None else agents()
+    if not any(a.get("pane_id") == pane for a in alist):
+        # A pane that moved to another workspace has a new id; herdr still
+        # finds it by the old one.
+        try:
+            pane = json.loads(herdr("pane", "get", pane))["result"]["pane"]["pane_id"]
+        except (RuntimeError, ValueError, KeyError, TypeError):
+            return None
+    for a in alist:
         if a.get("pane_id") == pane:
             return a.get("name") or None
     return None
