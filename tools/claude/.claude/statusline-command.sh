@@ -91,7 +91,20 @@ limits=$(echo "$input" | jq -c '.rate_limits // empty')
 if [ -n "$limits" ]; then
     cache="${XDG_CACHE_HOME:-$HOME/.cache}/claude-limits.json"
     mkdir -p "${cache%/*}"
-    echo "$limits" >"$cache.$$" && mv -f "$cache.$$" "$cache"
+    # Every open session writes here, an idle one the limits it saw last: that
+    # put an old 36% over the current 60%. So only a newer reading goes in: a
+    # later 5-hour window, or the same one with no percentage lower. Without
+    # 5-hour windows (the team plan) the week decides the same way.
+    if jq -en --argjson new "$limits" --slurpfile old "$cache" '
+        def r($l; $w): $l[$w].resets_at // 0;
+        def p($l; $w): $l[$w].used_percentage // 0;
+        ($old[0] // {}) as $o
+        | if r($new; "five_hour") != r($o; "five_hour") then r($new; "five_hour") > r($o; "five_hour")
+          elif r($new; "seven_day") != r($o; "seven_day") then r($new; "seven_day") > r($o; "seven_day")
+          else p($new; "five_hour") >= p($o; "five_hour") and p($new; "seven_day") >= p($o; "seven_day") end
+        ' >/dev/null 2>&1 || ! jq -e . "$cache" >/dev/null 2>&1; then
+        echo "$limits" >"$cache.$$" && mv -f "$cache.$$" "$cache"
+    fi
 fi
 
 # Cache each session's context use for the sprint lead's context hook
