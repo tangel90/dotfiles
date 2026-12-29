@@ -24,7 +24,7 @@ show_agent_labels_on_pane_borders = true  # agent name on split pane borders, un
 # Claude agents: name, then workspace and context use ($ctx, reported by
 # statusline-command.sh; its $model is left out as noise). No tab: ha labels
 # each agent's tab with its name, so it would repeat the agent.
-# $ctx is dim, gold from 35%, love (red) from 60%. It reads "42%", which
+# $ctx is dim, gold from 35%, love (red) from 80%. It reads "42%", which
 # numeric rules reject, so the bands match on text by leading digits; the
 # status line zero-pads single digits ("07%") so they need no rules of their
 # own (herdr allows 16). 30-34 keep the default before "3" turns gold.
@@ -36,8 +36,8 @@ claude = [
     { starts_with = "30" }, { starts_with = "31" }, { starts_with = "32" }, { starts_with = "33" }, { starts_with = "34" },
     { starts_with = "9", fg = "#eb6f92", dim = false },
     { starts_with = "8", fg = "#eb6f92", dim = false },
-    { starts_with = "7", fg = "#eb6f92", dim = false },
-    { starts_with = "6", fg = "#eb6f92", dim = false },
+    { starts_with = "7", fg = "#f6c177", dim = false },
+    { starts_with = "6", fg = "#f6c177", dim = false },
     { starts_with = "5", fg = "#f6c177", dim = false },
     { starts_with = "4", fg = "#f6c177", dim = false },
     { starts_with = "3", fg = "#f6c177", dim = false },
@@ -53,8 +53,8 @@ opencode = [
     { starts_with = "30" }, { starts_with = "31" }, { starts_with = "32" }, { starts_with = "33" }, { starts_with = "34" },
     { starts_with = "9", fg = "#eb6f92", dim = false },
     { starts_with = "8", fg = "#eb6f92", dim = false },
-    { starts_with = "7", fg = "#eb6f92", dim = false },
-    { starts_with = "6", fg = "#eb6f92", dim = false },
+    { starts_with = "7", fg = "#f6c177", dim = false },
+    { starts_with = "6", fg = "#f6c177", dim = false },
     { starts_with = "5", fg = "#f6c177", dim = false },
     { starts_with = "4", fg = "#f6c177", dim = false },
     { starts_with = "3", fg = "#f6c177", dim = false },
@@ -67,8 +67,8 @@ codex = [
     { starts_with = "30" }, { starts_with = "31" }, { starts_with = "32" }, { starts_with = "33" }, { starts_with = "34" },
     { starts_with = "9", fg = "#eb6f92", dim = false },
     { starts_with = "8", fg = "#eb6f92", dim = false },
-    { starts_with = "7", fg = "#eb6f92", dim = false },
-    { starts_with = "6", fg = "#eb6f92", dim = false },
+    { starts_with = "7", fg = "#f6c177", dim = false },
+    { starts_with = "6", fg = "#f6c177", dim = false },
     { starts_with = "5", fg = "#f6c177", dim = false },
     { starts_with = "4", fg = "#f6c177", dim = false },
     { starts_with = "3", fg = "#f6c177", dim = false },
@@ -81,8 +81,8 @@ pi = [
     { starts_with = "30" }, { starts_with = "31" }, { starts_with = "32" }, { starts_with = "33" }, { starts_with = "34" },
     { starts_with = "9", fg = "#eb6f92", dim = false },
     { starts_with = "8", fg = "#eb6f92", dim = false },
-    { starts_with = "7", fg = "#eb6f92", dim = false },
-    { starts_with = "6", fg = "#eb6f92", dim = false },
+    { starts_with = "7", fg = "#f6c177", dim = false },
+    { starts_with = "6", fg = "#f6c177", dim = false },
     { starts_with = "5", fg = "#f6c177", dim = false },
     { starts_with = "4", fg = "#f6c177", dim = false },
     { starts_with = "3", fg = "#f6c177", dim = false },
@@ -95,8 +95,8 @@ hermes = [
     { starts_with = "30" }, { starts_with = "31" }, { starts_with = "32" }, { starts_with = "33" }, { starts_with = "34" },
     { starts_with = "9", fg = "#eb6f92", dim = false },
     { starts_with = "8", fg = "#eb6f92", dim = false },
-    { starts_with = "7", fg = "#eb6f92", dim = false },
-    { starts_with = "6", fg = "#eb6f92", dim = false },
+    { starts_with = "7", fg = "#f6c177", dim = false },
+    { starts_with = "6", fg = "#f6c177", dim = false },
     { starts_with = "5", fg = "#f6c177", dim = false },
     { starts_with = "4", fg = "#f6c177", dim = false },
     { starts_with = "3", fg = "#f6c177", dim = false },
