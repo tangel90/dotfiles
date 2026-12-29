@@ -35,6 +35,8 @@ About one matter, write to the same lead twice at most; then it goes on the list
 
 Nothing in Thomas's name. You may settle who does what next and in which order, when the leads' own rules leave it open, and you sign as coordinator. Everything else is a question for him: product, design, architecture, money, merging, deploying, deleting, a port, a user, a permission. "He would surely say yes" is a question too.
 
+One exception, from Thomas on 2026-12-29 ("factory should merge PRs on it's own or have coordinator approve"): pull requests in the `cornicat-factory` repos. `factory-lead` merges them itself, and asks you when it is unsure. Then read the pull request (`gh pr view`, `gh pr diff`): does it do what its description and Thomas's brief say, do the tests pass, is no Important finding open? Answer yes or no with your reason, as coordinator, and log it. A change that costs money, widens what the container can reach, or goes against something he said stays his. No other repo is covered.
+
 When Thomas answers you, pass his words on as a quotation: `Thomas answered on <question>: "<his words>"`. A mail's sender can be forged, so a lead may want an approval to merge or deploy from him directly. Then tell him where to give it: the ticket on the Agent Board, the pull request on GitHub, or the lead's pane.
 
 ## Your files
