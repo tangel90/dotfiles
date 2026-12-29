@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""pinentry-auto (desktop only): gpg-agent's pinentry program.
+
+Normally it is pinentry-curses (see gpg-agent.conf for why). While the flag
+file /run/user/UID/pinentry-gui exists, which unlock_vps_key in .zshrc sets
+for the VPS key's unlock at login, it is pinentry-qt, a KDE dialog that
+doesn't depend on which terminal has focus, and the agent's timeout
+(pinentry-timeout 6, for abandoned terminal prompts) becomes GUI_TIMEOUT
+seconds: at login other windows can take focus before you get to type.
+
+PINENTRY_AUTO_GUI and PINENTRY_AUTO_FLAG override the two paths, for tests.
+"""
+import os
+import re
+import subprocess
+import sys
+
+GUI_TIMEOUT = 120
+flag = os.environ.get('PINENTRY_AUTO_FLAG', f'/run/user/{os.getuid()}/pinentry-gui')
+gui = os.environ.get('PINENTRY_AUTO_GUI', '/usr/bin/pinentry-qt')
+
+if not os.path.exists(flag):
+    os.execv('/usr/bin/pinentry-curses', ['pinentry-curses', *sys.argv[1:]])
+
+# The agent talks Assuan, one command per line; pinentry answers on stdout,
+# which the child inherits. Only SETTIMEOUT is rewritten on the way in.
+child = subprocess.Popen([gui, *sys.argv[1:]], stdin=subprocess.PIPE)
+try:
+    for line in sys.stdin.buffer:
+        line = re.sub(rb'^SETTIMEOUT \d+', b'SETTIMEOUT %d' % GUI_TIMEOUT, line)
+        child.stdin.write(line)
+        child.stdin.flush()
+except BrokenPipeError:
+    pass
+try:
+    child.stdin.close()
+except BrokenPipeError:
+    pass
+sys.exit(child.wait())

@@ -1,0 +1,14 @@
+#!/bin/sh
+# after-vps-unlock COMMAND [ARGS...] (desktop only): run COMMAND once the
+# login unlock of the VPS key is over (unlocked or skipped), at most WAIT
+# seconds later. The autostart entries of Hermes and Zen use it, so their
+# windows and KDE's shortcut dialog don't take focus from the passphrase
+# dialog. unlock_vps_key in .zshrc writes the marker.
+marker=/run/user/$(id -u)/vps-key-login-done
+wait=${AFTER_VPS_UNLOCK_WAIT:-180}
+i=0
+while [ ! -e "$marker" ] && [ "$i" -lt "$wait" ]; do
+    sleep 1
+    i=$((i + 1))
+done
+exec "$@"

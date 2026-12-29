@@ -7,20 +7,30 @@
 # needed, and herdr waits: with the key locked, herdr's logins fail and the
 # VPS's sshd blocks the desktop for a while (PerSourcePenalties). The old three
 # quick retries failed at once after a timeout, without a prompt.
+# The prompt is a KDE dialog with a 2-minute limit (pinentry-auto, while the
+# flag file exists), so it doesn't depend on the terminal's focus. When it's
+# over, the marker lets the Hermes and Zen autostarts go on (after-vps-unlock),
+# so their windows don't take the focus from the dialog.
 unlock_vps_key() {
-    local pub=~/.ssh/hostinger_vps.pub key
+    local pub=~/.ssh/hostinger_vps.pub key run=/run/user/$UID
     [[ -t 0 && -r $pub ]] || return 0
     local -x GPG_TTY=$TTY SSH_AUTH_SOCK=$(gpgconf --list-dirs agent-ssh-socket)
-    while true; do
-        gpg-connect-agent updatestartuptty /bye &> /dev/null
-        ssh-add -T $pub &> /dev/null && return 0
-        read -sk1 "key?VPS key still locked. Enter: ask again, s: skip "
-        print
-        if [[ $key == [sS] ]]; then
-            print "Unlock it later with: ssh vps true"
-            return 0
-        fi
-    done
+    {
+        [[ -n $WAYLAND_DISPLAY$DISPLAY ]] && : > $run/pinentry-gui
+        while true; do
+            gpg-connect-agent updatestartuptty /bye &> /dev/null
+            ssh-add -T $pub &> /dev/null && return 0
+            read -sk1 "key?VPS key still locked. Enter: ask again, s: skip "
+            print
+            if [[ $key == [sS] ]]; then
+                print "Unlock it later with: ssh vps true"
+                return 0
+            fi
+        done
+    } always {
+        rm -f $run/pinentry-gui
+        : > $run/vps-key-login-done
+    }
 }
 
 # multiplexer init: herdr (launches or attaches its persistent session), tmux
