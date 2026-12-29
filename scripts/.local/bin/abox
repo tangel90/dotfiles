@@ -214,6 +214,68 @@ unset DBUS_SESSION_BUS_ADDRESS SSH_AUTH_SOCK
 
 # --- The agent's profile --------------------------------------------------
 
+# The pid in a gateway.pid. A box can write that file, so a FIFO in its place
+# must not hang this script.
+hermes_pid() { [ -f "$1" ] && timeout 5 jq -r '.pid // empty' "$1" 2>/dev/null; }
+
+# Wait until no Hermes process holds a lease in installs/*/leases, a minute at
+# most: one can outlive its window for half a minute. Boxes write these
+# folders, so nothing in them may hang this, lead it elsewhere or reach the
+# terminal, and a link stops it: Hermes makes none there. A box can still
+# delete its own lease, so this guards against accidents, not a hostile box.
+hermes_leases_free() {
+    python3 -I - "$HOME/.hermes/installs" <<'PY'
+import fcntl, glob, os, stat, sys, time
+
+end = time.monotonic() + 60
+
+def stop(why):
+    sys.exit("abox: " + why)
+
+def failed(err):
+    raise err
+
+def held(top):
+    limit = time.monotonic() + 20
+    if os.path.islink(top):
+        stop(f"can't check for a running Hermes: {top!r} is a link")
+    for path, folders, files, folder in os.fwalk(top, onerror=failed):
+        for name in folders + files:
+            if time.monotonic() > limit:
+                stop(f"too many files in {top!r} to check for a running Hermes")
+            mode = os.lstat(name, dir_fd=folder).st_mode
+            if stat.S_ISLNK(mode):
+                stop(f"can't check for a running Hermes: {os.path.join(path, name)!r} is a link")
+            if not stat.S_ISREG(mode):
+                continue
+            fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=folder)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return os.path.join(path, name)
+            finally:
+                os.close(fd)
+
+told = False
+for top in glob.glob(glob.escape(sys.argv[1]) + "/*/leases"):
+    while True:
+        try:
+            lease = held(top)
+        except FileNotFoundError:  # it went away meanwhile: look again
+            lease = top
+        except OSError as err:
+            stop(f"can't check for a running Hermes in {top!r}: {err}")
+        if not lease:
+            break
+        if time.monotonic() > end:
+            stop(f"a Hermes process still runs (it holds {lease!r}); close every Hermes window first")
+        if not told:
+            print("abox: waiting up to a minute for a Hermes process to end", file=sys.stderr)
+            told = True
+        time.sleep(1)
+PY
+}
+
 # Hermes runs its agent, tools included, in one background daemon (its
 # "gateway") per Hermes home, shared by every hermes client and started by
 # the first one. A boxed client that found a daemon started outside abox (a
@@ -230,7 +292,7 @@ hermes_guard() {
             --profile=*) home=$HOME/.hermes/profiles/${!i#--profile=} ;;
         esac
     done
-    pid=$(jq -r '.pid // empty' "$home/gateway.pid" 2>/dev/null) || return 0
+    pid=$(hermes_pid "$home/gateway.pid") || return 0
     [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] || return 0
     tr '\0' ' ' <"/proc/$pid/cmdline" | grep -q 'gateway run' || return 0   # stale pid file
     p=$pid
@@ -329,12 +391,25 @@ case $agent in
             # Only the program: plugins and settings, which boxes write, would
             # run here with the right to change it. Hermes migrates the real
             # settings itself at its next start.
-            pid=$(jq -r '.pid // empty' "$HOME/.hermes/gateway.pid" 2>/dev/null) || pid=
+            pid=$(hermes_pid "$HOME/.hermes/gateway.pid") || pid=
             if [ -z "$dry" ] && [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] && tr '\0' ' ' <"/proc/$pid/cmdline" | grep -q 'gateway run'; then
                 echo "abox: Hermes is running (pid $pid); update it with hermes-update, which stops it first" >&2; exit 1
             fi
             args+=(--tmpfs "$HOME/.hermes")
             for d in "${program[@]}"; do rw "$d"; done
+            # The three folders that boxes write are empty throwaway ones here,
+            # as is ~/.cache above: nothing a box left in them may steer a run
+            # that can write the program (homelab H-144). The locks still hold
+            # against the host's: Hermes also takes .install.lock and
+            # pm-runtime/.prepare.lock, which no box can write. So the gateway
+            # finds no record of an update and migrates the real settings. The
+            # update can't see which environments are in use, though, and would
+            # remove an old one under a running Hermes, so not while one runs.
+            [ -n "$dry" ] || hermes_leases_free || exit 1
+            for d in "$HOME/.hermes/installs"/*/; do
+                [ -d "$d" ] || continue
+                for f in locks leases bootstrap; do args+=(--tmpfs "$d$f"); done
+            done
         elif [ -d "$HOME/.hermes" ]; then
             rw "$HOME/.hermes"
             for d in "$hermes_program" "$HOME/.hermes/tools"; do [ -d "$d" ] && args+=(--ro-bind "$d" "$d"); done
