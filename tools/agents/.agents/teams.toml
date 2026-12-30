@@ -198,13 +198,11 @@ label = "DeepSeek V4.1 Flash"
 # model_reasoning_effort (low, medium, high, xhigh, max, ultra).
 # Astra was swapped for Sol and Terra on 2026-12-24 to save the weekly limit;
 # Thomas brought it back on 2026-12-28.
-# Since 2026-12-30 the implementer runs Sol again: Astra implementers were
-# about 68% of a 5-hour window's cost at list prices, with small contexts
-# (52k tokens a call). Lead and designer stay on Astra.
-# auto_compact: Codex compacts a conversation itself once a call's context
-# passes this many tokens (model_auto_compact_token_limit). Set on
-# 2026-12-28 after workers reached 100k to 240k and emptied the Plus
-# window twice in a day, since every call resends the whole context.
+# Since 2026-12-30 the implementer runs Sol again; lead and designer stay on
+# Astra. What a model takes from the Plus plan is not its list price: fitted
+# on 25 five-hour windows (14 to 30 December, off by 12 points at most, mostly
+# under 5), the same tokens cost 1.5 times as much on Astra as on Sol, not 4
+# times. So this saves about a fifth of a window, not half.
 [codex]
 name = "Codex"
 clear = "/new"
