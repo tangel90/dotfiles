@@ -301,6 +301,12 @@ width = "80%"
 height = "96%"
 
 [[keys.command]]
+key = "prefix+shift+b"
+type = "shell"
+command = "\"$HOME/.local/bin/monitor-tab\""
+description = "btop in the workspace monitor, opened when missing (monitor-tab)"
+
+[[keys.command]]
 key = "prefix+shift+r"       # replaces reload_config, as tmux's prefix+R (script-runner)
 type = "popup"
 command = "\"$HOME/.local/bin/hrun\""

@@ -1,0 +1,26 @@
+#!/bin/sh
+# monitor-tab: herdr's prefix+shift+b. Goes to the tab "btop" in the workspace
+# "monitor", and makes whichever of the two is missing. herdr restores the tab
+# after a restart, but only with a shell in it: btop is then started there.
+set -eu
+command -v btop >/dev/null || { herdr notification show "btop is not installed here" >/dev/null 2>&1; exit 1; }
+ws=$(herdr workspace list | jq -r 'first(.result.workspaces[] | select(.label == "monitor") | .workspace_id) // empty')
+fresh=1
+if [ -z "$ws" ]; then
+    # A new workspace comes with one tab, which becomes the btop tab.
+    new=$(herdr workspace create --cwd "$HOME" --label monitor --no-focus)
+    ws=$(printf '%s' "$new" | jq -r .result.workspace.workspace_id)
+    tab=$(herdr tab list --workspace "$ws" | jq -r 'first(.result.tabs[].tab_id)')
+    herdr tab rename "$tab" btop >/dev/null
+else
+    tab=$(herdr tab list --workspace "$ws" | jq -r 'first(.result.tabs[] | select(.label == "btop") | .tab_id) // empty')
+    if [ -n "$tab" ]; then fresh=; else tab=$(herdr tab create --workspace "$ws" --cwd "$HOME" --label btop --no-focus | jq -r .result.tab.tab_id); fi
+fi
+pane=$(herdr pane list --workspace "$ws" | jq -r --arg t "$tab" 'first(.result.panes[] | select(.tab_id == $t) | .pane_id)')
+# In a tab that was there, type only at an idle shell, never into a program.
+if [ -n "$fresh" ] || herdr pane process-info --pane "$pane" | jq -e '.result.process_info as $p
+    | [$p.foreground_processes[].pid] == [$p.shell_pid]' >/dev/null; then
+    herdr pane run "$pane" "exec btop" >/dev/null
+fi
+herdr workspace focus "$ws" >/dev/null
+herdr tab focus "$tab" >/dev/null
