@@ -15,7 +15,7 @@ Split the change into slices that each leave the repo working: for example the d
 
 1. Write or update the test that shows the slice works (for a bug, a test that fails first). Close anything the test starts (a server, a child process, a timer, a lock holder) in teardown such as `t.after()` or `finally`, never on the test's last line, so a failing assertion can't leave it running and hang the test run.
 2. Make the smallest change that passes it.
-3. Run the tests and linters the repo uses.
+3. Run the linters and the tests of the part you changed, not the whole suite.
 4. Commit the slice with a clear message. Don't push.
 
 Don't start the next slice while the current one is red.
@@ -23,6 +23,8 @@ Don't start the next slice while the current one is red.
 ## Prove it works
 
 Before you report done, check the real result, not a proxy: run the feature or the command a user would run, read the actual output or value, and read your full diff (`git diff <default-branch>...HEAD`). "It compiles" or "the tests I wrote pass" isn't proof on its own. Say what you checked and how.
+
+**The full test run comes once, at the end.** All agents share this machine's processor, and repeated full runs are most of its load. So commit first, then run the repo's own check as its docs say (`scripts/ci.sh`, `npm test`; heavy ones through `heavy-run`), once for that commit. After a fix, run again the tests it touches, and the full check once more before you report the new commit. Report the commit, the command and its result (`full check: scripts/ci.sh at abc1234, exit 0`): the reviewer builds on that line instead of repeating the run. A failure that has nothing to do with your change gets one repeat of that test alone, then a line in the report.
 
 Prove the change, not the strength of the test suite: no mutation sweeps or test audits of your own. Judging the tests is the reviewer's job.
 
