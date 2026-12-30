@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""team-switch: hand a project to another agent team, by starting its lead.
+
+    team-switch                        the projects, their lead's team and running workers
+    team-switch PROJECT TEAM           replace the lead; refuses while an agent of the project works
+    team-switch PROJECT TEAM --now     also close working agents, in the middle of what they do
+
+For the coordinator, on Thomas's word from his phone. TEAM is claude or codex;
+the other teams have no plan any more. Only projects with a running lead named
+PROJECT-lead in ~/projects/PROJECT. homelab has no team, the factory has its own.
+
+The old lead's and its workers' panes are closed, nothing else: tickets,
+branches, worktrees and uncommitted files stay. The new lead gets the same name
+in the same workspace and a mail to go on from the tickets. Each switch is a
+line in ~/.local/state/team-switch/log.jsonl, with the old sessions' ids.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+START = {
+    "claude": ["ha", "--host", "--workspace", "{ws}", "{name}", "--agent", "repo-lead"],
+    "codex": ["hcx", "--workspace", "{ws}", "{name}"],
+}
+NO_TEAM = {"homelab": "it runs as one plain Claude agent"}
+LOG = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "team-switch" / "log.jsonl"
+WAIT = 90  # seconds for the new lead to be up
+
+
+def die(msg):
+    sys.exit(f"team-switch: {msg}")
+
+
+def herdr(*args):
+    r = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+    if r.returncode:
+        die(f"herdr {' '.join(args[:2])}: {(r.stderr or r.stdout).strip()}")
+    return r.stdout
+
+
+def agents():
+    return json.loads(herdr("agent", "list"))["result"]["agents"]
+
+
+def of_project(found, project):
+    """The project's lead (or None) and its other agents, by folder."""
+    root = str(HOME / "projects" / project)
+    mine = [a for a in found if a.get("cwd") == root or str(a.get("cwd")).startswith(root + "/")]
+    lead = next((a for a in mine if a.get("name") == f"{project}-lead" and a.get("cwd") == root), None)
+    return lead, [a for a in mine if a is not lead]
+
+
+def show():
+    found = agents()
+    for a in found:
+        m = re.fullmatch(r"([a-z0-9-]+)-lead", a.get("name") or "")
+        if not m or not of_project(found, m[1])[0]:
+            continue
+        workers = ", ".join(f"{w.get('name')} ({w.get('agent_status')})" for w in of_project(found, m[1])[1])
+        note = f"; can't switch: {NO_TEAM[m[1]]}" if m[1] in NO_TEAM else ""
+        print(f"{m[1]}: {a.get('agent')}, {a.get('agent_status')}; workers: {workers or 'none'}{note}")
+
+
+def main():
+    args = sys.argv[1:]
+    now = "--now" in args
+    args = [a for a in args if a != "--now"]
+    if not args and not now:
+        return show()
+    if len(args) != 2 or args[0].startswith("-"):
+        sys.exit(__doc__)
+    project, team = args
+    if team not in START:
+        die(f"no team {team}; there are: {', '.join(START)}")
+    if project in NO_TEAM:
+        die(f"{project} can't be switched: {NO_TEAM[project]}")
+    lead, workers = of_project(agents(), project) if re.fullmatch(r"[a-z0-9-]+", project) else (None, [])
+    if not lead:
+        die(f"no running {project}-lead in ~/projects/{project}; see team-switch without arguments")
+    if lead.get("agent") == team:
+        die(f"{project} already has a {team} lead")
+    busy = [a.get("name") or a["pane_id"] for a in [lead, *workers] if a.get("agent_status") in ("working", "blocked")]
+    if busy and not now:
+        die(f"still at work: {', '.join(busy)}. Ask the lead to finish and start nothing new, or, if Thomas "
+            "wants it at once, add --now")
+    name, ws, old = f"{project}-lead", lead["workspace_id"], lead.get("agent")
+
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    with LOG.open("a") as f:
+        f.write(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "project": project, "from": old, "to": team,
+                            "now": now, "closed": [{"name": a.get("name"), "status": a.get("agent_status"), "cwd": a.get("cwd"),
+                                                    "session": (a.get("agent_session") or {}).get("value")}
+                                                   for a in [lead, *workers]]}) + "\n")
+    # The name has to be free before the new lead starts, and a workspace
+    # closes with its last pane: a plain tab keeps it open meanwhile.
+    keep = json.loads(herdr("tab", "create", "--workspace", ws, "--cwd", str(HOME / "projects" / project),
+                            "--label", "switching", "--no-focus"))["result"]["root_pane"]["pane_id"]
+    for a in [*workers, lead]:
+        herdr("pane", "close", a["pane_id"])
+        print(f"closed {a.get('name')}")
+    time.sleep(2)
+    cmd = [part.format(ws=ws, name=name) for part in START[team]]
+    r = subprocess.run(cmd, cwd=HOME / "projects" / project, env={**os.environ, "HERDR_ENV": "1"},
+                       capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    new, end = None, time.monotonic() + WAIT
+    while r.returncode == 0 and time.monotonic() < end:
+        new = next((a for a in agents() if a.get("name") == name), None)
+        if new and new.get("agent") == team and new.get("agent_status") in ("idle", "done", "blocked"):
+            break
+        time.sleep(2)
+    if not new:
+        die(f"the {team} lead did not start, so {project} has NO lead now: {(r.stderr or r.stdout).strip()[-400:]}\n"
+            f"The tab 'switching' in its workspace is open. Tell Thomas or homelab-lead.")
+    herdr("pane", "close", keep)
+    if new.get("agent_status") == "blocked":
+        print(f"{name} ({team}) is up but waits at a dialog that Thomas has to answer in its pane")
+    left = ", ".join(a["name"] for a in workers if a.get("name")) or "none"
+    text = (f"You take over this project from the {old} team, at Thomas's wish. Read AGENTS.md and CLAUDE.md, whichever "
+            f"are there, then the open tickets, in-progress first, and do your sweep. The old team's workers are closed "
+            f"({left}); their branches and worktrees are still there, maybe with uncommitted files: look before you "
+            "remove one, and start your own workers for what is unfinished. Tell Thomas in a few lines where things stand.")
+    m = subprocess.run(["hmail", "send", name, text], capture_output=True, text=True, timeout=30,
+                       env={**os.environ, "HMAIL_FROM": "team-switch"})
+    if m.returncode:
+        print(f"the mail to {name} failed, tell it to go on from the tickets: {m.stderr.strip()}")
+    print(f"{project}: {old} to {team}, {name} is {new.get('agent_status')}")
+
+
+main()
