@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# paste-image: herdr's prefix+shift+v. Gives the agent in the active pane the
+# image on the clipboard, by typing its path into the prompt (no Enter).
+#
+# For agents in a container (dclaude), whose own paste finds no clipboard. The
+# container doesn't get the clipboard itself: an agent could read it at any
+# time, passwords included. So one image goes in per key press, as a file in
+# the project's .clipboard/ (kept out of git; the newest 10 stay). The path is
+# the container's for a dclaude pane, else the host's.
+set -euo pipefail
+
+pane=${HERDR_ACTIVE_PANE_ID:-${HERDR_PANE_ID:-}}
+say() { herdr notification show "$1" >/dev/null 2>&1 || true; echo "paste-image: $1" >&2; }
+[ -n "$pane" ] || { say "no active pane"; exit 1; }
+types=$(wl-paste --list-types 2>/dev/null || true)
+grep -qx image/png <<<"$types" || { say "no image on the clipboard"; exit 1; }
+
+cwd=$(herdr pane get "$pane" | jq -r '.result.pane | .foreground_cwd // .cwd')
+top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || echo "$cwd")
+dir=$top/.clipboard
+# The container can write the project, so a link could stand here instead.
+[ ! -L "$dir" ] || { say "$dir is a link, not used"; exit 1; }
+mkdir -p "$dir"
+if ex=$(git -C "$top" rev-parse --git-path info/exclude 2>/dev/null); then
+    [[ $ex = /* ]] || ex=$top/$ex
+    grep -qxs '.clipboard/' "$ex" || { mkdir -p "$(dirname "$ex")"; echo '.clipboard/' >>"$ex"; }
+fi
+tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
+timeout 5 wl-paste --type image/png >"$tmp"
+[ -s "$tmp" ] || { say "the clipboard image is empty"; exit 1; }
+name=$(date +%Y%m%d-%H%M%S).png
+rm -f "$dir/$name"
+install -m 644 "$tmp" "$dir/$name"
+find "$dir" -maxdepth 1 -type f -name '*.png' -printf '%T@ %p\n' | sort -rn | tail -n +11 | cut -d' ' -f2- | xargs -r -d '\n' rm -f
+
+path=$dir/$name
+if herdr pane process-info --pane "$pane" | grep -q -- 'DCLAUDE_RUN='; then
+    path=/workspaces/$(basename "$top")/.clipboard/$name
+fi
+herdr pane send-text "$pane" "$path " >/dev/null
