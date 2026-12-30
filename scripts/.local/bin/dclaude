@@ -264,11 +264,15 @@ fi
 #                   since the state's settings.json is shared by all projects
 #   setup           command run in the project before claude, outside the
 #                   sandbox (its proxy blocks downloads from e.g. github.com)
+# projects.local.json beside it, untracked, holds entries that don't belong in
+# the public dotfiles; for the same project it wins.
 projects=${XDG_CONFIG_HOME:-$HOME/.config}/dclaude/projects.json
 extras={}
-if [ -f "$projects" ]; then
-    extras=$(jq -c --arg ws "$ws" --arg tws "~/${ws#"$HOME"/}" '.[$ws] // .[$tws] // {}' "$projects")
-fi
+for p in "$projects" "${projects%.json}.local.json"; do
+    [ -f "$p" ] || continue
+    found=$(jq -c --arg ws "$ws" --arg tws "~/${ws#"$HOME"/}" '.[$ws] // .[$tws] // {}' "$p")
+    [ "$found" = {} ] || extras=$found
+done
 if [ "$extras" != {} ]; then
     cid=$(docker ps -q --filter "label=devcontainer.local_folder=$ws" | head -n1)
     while IFS= read -r f; do
