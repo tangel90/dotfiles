@@ -1,0 +1,12 @@
+#!/bin/sh
+# hcx-report: SessionStart hook of the Codex lead (~/.codex-lead/hooks.json,
+# wired by setup-agents). Gives herdr `hcx --resume-here ID` as the command
+# that brings this session back after a restart, over the plain `codex resume
+# ID` herdr's own hook leads to. After that hook, hence the wait and later seq.
+[ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ] || exit 0
+sid=$(jq -r '.session_id // empty' 2>/dev/null)
+printf '%s' "$sid" | grep -Eqx '[0-9a-f-]{36}' || exit 0
+sleep 1
+herdr pane report-agent-session "$HERDR_PANE_ID" --source herdr:codex --agent codex \
+    --seq "$(date +%s%N)" --agent-session-id "$sid" -- hcx --resume-here "$sid" >/dev/null 2>&1
+exit 0

@@ -87,6 +87,12 @@ if have codex; then
     herdr integration status 2>/dev/null | grep -q '^codex: current' || herdr integration install codex
     mkdir -p -m 700 "$HOME/.codex-lead"
     CODEX_HOME=$HOME/.codex-lead herdr integration install codex >/dev/null
+    # After herdr's own hook: the resume command with the lead's Codex home.
+    hooks=$HOME/.codex-lead/hooks.json
+    if [ -f "$hooks" ] && ! grep -q hcx-report "$hooks"; then
+        jq --arg c "$HOME/.local/bin/hcx-report" '.hooks.SessionStart += [{hooks: [{type: "command", command: $c, timeout: 10}]}]' \
+            "$hooks" >"$hooks.tmp" && mv "$hooks.tmp" "$hooks" && echo "Codex lead: resume command reported to herdr"
+    fi
     [ -f "$HOME/.codex-lead/auth.json" ] || echo "Codex lead: log in once with CODEX_HOME=~/.codex-lead codex login --device-auth"
     # A new release makes Codex ask "Update now?" at every start, which holds a
     # worker started by `lead start` until someone answers. Update by hand:

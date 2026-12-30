@@ -17,15 +17,20 @@
 #
 # --continue resumes the lead's last Codex session in this folder instead of
 # a fresh conversation.
+#
+# --resume-here ID resumes that session in this pane, without a new tab: the
+# command herdr runs after a restart. Its own, `codex resume ID`, looks in
+# ~/.codex and finds nothing (2026-12-30). hcx-report tells herdr this one.
 
 set -euo pipefail
 
 usage="usage: hcx [--workspace ID] [--continue] [NAME]"
-ws=() resume=()
+ws=() resume=() here=
 while [ $# -gt 0 ]; do
     case $1 in
         --workspace) ws=(--workspace "${2:?hcx: --workspace needs an ID}"); shift 2 ;;
         --continue|-c) resume=(resume --last); shift ;;
+        --resume-here) here=1; resume=(resume "${2:?hcx: --resume-here needs an ID}"); shift 2 ;;
         -*) echo "$usage" >&2; exit 2 ;;
         *) break ;;
     esac
@@ -52,6 +57,8 @@ rm -f "$home/repo-lead.config.toml"
 install -m 600 "$src" "$home/repo-lead.config.toml"
 [ -f "$home/auth.json" ] || { echo "hcx: log in first: CODEX_HOME=$home codex login --device-auth" >&2; exit 1; }
 
-exec ha --host "${ws[@]}" --kind codex --typed "$name" env CODEX_HOME="$home" codex -p repo-lead --no-daemon \
-    --sandbox danger-full-access --ask-for-approval on-request --dangerously-bypass-hook-trust \
-    --config "projects={\"$top\"={trust_level=\"trusted\"}}" "${resume[@]}"
+cmd=(env CODEX_HOME="$home" codex -p repo-lead --no-daemon
+    --sandbox danger-full-access --ask-for-approval on-request --dangerously-bypass-hook-trust
+    --config "projects={\"$top\"={trust_level=\"trusted\"}}" "${resume[@]}")
+[ -z "$here" ] || exec "${cmd[@]}"
+exec ha --host "${ws[@]}" --kind codex --typed "$name" "${cmd[@]}"
