@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""hpeek NAME [LINES]: a repo lead reads the pane of one of its own workers.
+"""hpeek NAME [LINES]: a lead reads the pane of another agent on its machine.
 
 Agents must ask before `herdr pane read` / `herdr agent read`, which reach every
 pane on the machine, the human's shells included. hpeek is allowed without
@@ -8,6 +8,10 @@ asking because it only reads a pane that
   - works in <repo>/.claude/worktrees/, where <repo> is the folder of the agent
     in the calling pane (HERDR_PANE_ID, so `cd` doesn't change it).
 A worker, whose own folder is a worktree, is refused.
+
+A caller named ...-lead reads every running agent on its machine, not only its
+workers, since 2026-12-30 at Thomas's wish: homelab-lead waited for him to look
+at the coordinator. Panes without an agent, his shells, stay refused.
 
 The coordinator (the agent of that name, in ~/coordinator on the VPS) reads
 the leads instead, since 2026-12-29 at Thomas's wish: a running agent whose
@@ -75,8 +79,9 @@ def lead_for_coordinator(agents, target):
 
 
 def worker_of_caller(target):
-    """The agent named or in pane TARGET, if the caller may read it: a worker of
-    its repo, or for the coordinator a lead."""
+    """The agent named or in pane TARGET, if the caller may read it: for a lead
+    any running agent, for another agent in a main checkout a worker of its
+    repo, for the coordinator a lead."""
     agents = list_agents(["herdr", "agent", "list"])
 
     pane = own_pane()
@@ -94,6 +99,8 @@ def worker_of_caller(target):
     if len(found) != 1:
         die(f"{len(found)} agents named {target}")
     worker = found[0]
+    if LEAD.fullmatch(caller.get("name") or "") and worker.get("agent"):
+        return worker
     trees = os.path.join(repo, ".claude", "worktrees")
     if not worker.get("agent"):
         die(f"no agent runs in {target}'s pane any more")
