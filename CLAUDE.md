@@ -59,7 +59,7 @@ Lua is formatted with **stylua** per `nvim/.config/nvim/.stylua.toml` (2-space i
 
 The details live in path-scoped rules that load when you work with the matching files; read them first for any task about these areas, even before touching a file:
 
-- `.claude/rules/scripts.md`: every script in `scripts/.local/bin` (tmux, herdr helpers, `lead`, `ht`, `hwt`, `hpr`, `sprint`, `abox-git`, `heavy-run`, runners, `vps-names`, misc).
+- `.claude/rules/scripts.md`: every script in `scripts/.local/bin` (tmux, herdr helpers, `lead`, `ht`, `hwt`, `hpr`, `sprint`, `abox-git`, runners, misc).
 - `.claude/rules/agents.md`: the Claude Code integration (`tools/claude`: settings, hooks, output styles, agents, skills, permission denies), agent definitions (`agents-gen`), and the agent setup (herdr, `ha`, `hp`, `hmail`, `dclaude`, `abox`, OpenCode, Codex, pi, Hermes).
 
 When you change how a script or the agent tooling works, record it in the matching rules file, not here.

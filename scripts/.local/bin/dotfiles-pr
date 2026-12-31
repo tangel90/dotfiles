@@ -32,7 +32,7 @@ repo=${DOTFILES_PR_REPO:-$HOME/dotfiles}
 upstream=tangel90/dotfiles
 fork=cornicat/dotfiles
 texts='tools/agents/\.agents/((roles|harness)/[^/]+\.md|skills/.+\.md|teams\.toml)|tools/claude/\.claude/agents/[^/]+\.md|tools/opencode/\.config/opencode/(agents|teams/[^/]+)/[^/]+\.md|tools/pi/\.pi/agent/(roles|teams/[^/]+)/[^/]+\.md|tools/codex/\.codex/[^/]+\.config\.toml|\.claude/rules/(agents|scripts)\.md'
-scripts='scripts/\.local/bin/(agents-gen|codexctx|cxlimits|ha|hagent|hcx|heavy-run|hfork|hlimits|hmail|hoc|hpeek|hpi|ht|hwf|hwt|lead|occtx|oclimits|sprint)|tools/agents/\.agents/skills/[^/]+/(scripts/[^/]+|[^/]+\.(py|sh|html))'
+scripts='scripts/\.local/bin/(agents-gen|codexctx|cxlimits|ha|hagent|hcx|hfork|hlimits|hmail|hoc|hpeek|hpi|ht|hwf|hwt|lead|occtx|oclimits|sprint)|tools/agents/\.agents/skills/[^/]+/(scripts/[^/]+|[^/]+\.(py|sh|html))'
 private='([0-9]{1,3}\.){3}[0-9]{1,3}|[a-z0-9-]+\.ts\.net|srv[0-9]{5,}|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_|sk-[A-Za-z0-9_-]{16,}|tskey-|BEGIN [A-Z ]*PRIVATE KEY|([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}'
 
 [ $# -eq 2 ] || { case "${1:-}" in -h | --help) usage ;; *) usage 2 >&2 ;; esac; }
