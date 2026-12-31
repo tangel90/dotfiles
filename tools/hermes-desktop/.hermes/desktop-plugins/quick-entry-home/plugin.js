@@ -4,12 +4,13 @@
 //    quick window its state once, before that window listens, and again only
 //    when the chat list changes. This sends it every second.
 // 2. Quick Entry always starts on "Current chat", the chat in Hermes's main
-//    window. While that window is hidden, this keeps the chat titled HOME_CHAT
-//    in front there, so a prompt goes to it. No such chat: nothing changes.
-// 3. "Send to" also lists HOME_CHAT and each agent's own Bot Chat.
+//    window. While that window is hidden, this keeps the agent chat of HOME in
+//    front there, so a prompt goes to it. No such chat: nothing changes.
+// 3. "Send to" also lists every agent's own chat, HOME's first.
 import { host } from '@hermes/plugin-sdk';
 
-const HOME_CHAT = 'quick-entry';
+const HOME = { profile: 'default', name: 'Personal Assistant' };
+const AGENT_CHAT = 'Bot Chat'; // Hermes's fixed title for an agent's own chat
 const RECENT = 5;
 const LIST_EVERY = 60; // seconds between reads of the chat list
 
@@ -41,13 +42,13 @@ export default {
       loading = true;
       try {
         const pinned = [];
-        home = await byTitle(HOME_CHAT);
-        if (home) pinned.push({ id: home, title: HOME_CHAT });
+        home = await byTitle(AGENT_CHAT, HOME.profile);
+        if (home) pinned.push({ id: home, title: HOME.name });
         const roster = await host.agents().catch(() => null);
         const here = host.state.connectionId.get();
         for (const a of roster?.agents ?? []) {
-          if (a.connectionId !== here || !a.profile || a.profile === 'default') continue;
-          const id = await byTitle('Bot Chat', a.profile).catch(() => null);
+          if (a.connectionId !== here || !a.profile || a.profile === HOME.profile) continue;
+          const id = await byTitle(AGENT_CHAT, a.profile).catch(() => null);
           const name = a.profile.replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
           if (id) pinned.push({ id, title: name });
         }
@@ -59,7 +60,7 @@ export default {
           .slice(0, RECENT)
           .map(s => ({ id: s.id, title: s.title?.trim() || s.preview?.trim() || s.id }));
         sessions = [...pinned, ...rest];
-        log(`home=${home ? 'found' : 'missing'} pinned=${pinned.length} recent=${rest.length}`);
+        log(`${HOME.name}'s chat ${home ? 'found' : 'missing'} pinned=${pinned.length} recent=${rest.length}`);
       } catch (error) {
         log(`list failed: ${error?.message ?? error}`);
       } finally {
@@ -69,9 +70,9 @@ export default {
 
     function goHome() {
       if (disposed || !document.hidden || !home || !connected()) return;
-      if (host.state.focusedStoredSessionId.get() === home) return log('home chat in front');
-      host.openSession(home, { profile: 'default' }).then(
-        () => log('home chat in front'),
+      if (host.state.focusedStoredSessionId.get() === home) return log(`${HOME.name}'s chat in front`);
+      host.openSession(home, { profile: HOME.profile }).then(
+        () => log(`${HOME.name}'s chat in front`),
         error => log(`open failed: ${error?.message ?? error}`),
       );
     }
