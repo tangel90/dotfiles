@@ -25,20 +25,31 @@ killed it.
   command had started itself may go on for a while without the lock.
 - The command runs with nice 10 and idle I/O priority. dockerd starts
   containers, not the command, so they don't inherit that: give them
-  `--cgroup-parent user.slice --cpu-shares 50` (homelab README, Heavy tests).
+  `--cpus 2 --cgroup-parent user.slice --cpu-shares 50` (homelab README,
+  Heavy tests).
 - A heavy-run inside a heavy-run just runs its command (HEAVY_RUN_HELD), so
   --alone has to be on the outermost one; inside one that isn't, it warns.
 - Boxed agents can write the lock files, so their content is untrusted: a
   symlink or anything but a regular file is refused, and control characters
   are replaced before it is shown.
 
-HEAVY_RUN_LOCK names another first lock file, the other two beside it; only
-the test uses it.
+Each finished run adds one line of JSON to ~/.cache/heavy-run-history.jsonl,
+which the Agent Board draws (AW-126): when it ended, the repo's folder name,
+the seconds it waited and ran, its CPU seconds and its exit status. No command
+or path. dockerd starts containers, so their CPU time is read from their
+cgroups once a second while they live, which misses up to a second of each.
+It counts the containers under user.slice that carry the label
+heavy-run=$HEAVY_RUN_ID. Image builds aren't counted.
+
+HEAVY_RUN_LOCK names another first lock file, the other two and the history
+beside it; only the test uses it.
 """
 
 import argparse
 import ctypes
 import fcntl
+import glob
+import json
 import os
 import shutil
 import signal
@@ -53,6 +64,8 @@ TICK = 2  # seconds between looks at who holds the lock
 REMIND = 300  # seconds between repeats of the waiting line
 EX_TEMPFAIL = 75
 PR_SET_PDEATHSIG = 1
+ASK = 3  # times to ask Docker about a container before leaving it out
+CONTAINERS = "/sys/fs/cgroup/user.slice/docker-*.scope"
 
 
 def say(text):
@@ -68,12 +81,35 @@ def git(*args):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
+def cloned_repo(meta):
+    """The repo of an abox clone, whose Git data is a store with this file in it.
+
+    "" for a file that isn't what abox-git writes: a name is never a reason
+    not to run the command. Outside its box a clone has no Git data, so a run
+    there goes by the clone's folder name.
+    """
+    try:
+        fd = os.open(meta, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return ""
+            name = os.path.basename(json.loads(os.read(fd, 65536))["repo"].rstrip("/"))
+        finally:
+            os.close(fd)
+    except Exception:  # RecursionError too
+        return ""
+    return name if name.isprintable() and len(name) <= 100 else ""
+
+
 def describe():
-    """Who we are, for the runs that wait for us."""
+    """The repo's folder name, and who we are, for the runs that wait for us."""
     top = git("--show-toplevel") or os.getcwd()
     common = git("--git-common-dir")
-    repo = os.path.basename(os.path.dirname(common) if common else top)
-    return f"{repo} (worktree {top}, pid {os.getpid()}"
+    home = os.path.dirname(common) if common else top
+    repo = os.path.basename(home)
+    if common.endswith("/git"):
+        repo = cloned_repo(os.path.join(home, "meta.json")) or repo
+    return repo, f"{repo} (worktree {top}, pid {os.getpid()}"
 
 
 def open_lock(path):
@@ -179,8 +215,85 @@ def lower_priority():
         subprocess.run(["ionice", "-c3", "-p", str(os.getpid())], check=False)
 
 
-def run(command, held):
+class Containers(threading.Thread):
+    """Adds up the CPU time of this run's containers.
+
+    Docker may be slow, hang or be out of reach (in a box), so nothing here
+    may hold up the end of the run."""
+
+    def __init__(self, run_id):
+        super().__init__(daemon=True)
+        self.run_id = run_id
+        self.ours = {}  # scope folder: is it this run's?
+        self.failed = {}  # scope folder: how often Docker didn't answer
+        self.asking = None
+        self.usec = {}
+        self.ended = threading.Event()
+
+    def is_ours(self, scope):
+        cid = os.path.basename(scope)[len("docker-"):-len(".scope")]
+        try:
+            self.asking = subprocess.Popen(
+                ["docker", "inspect", "-f", '{{index .Config.Labels "heavy-run"}}', cid],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, text=True, errors="replace")
+            if self.ended.is_set():  # seconds() may have looked just before
+                self.asking.kill()
+            out, _ = self.asking.communicate(timeout=10)
+        except OSError:
+            return None
+        except subprocess.TimeoutExpired:
+            self.asking.kill()
+            self.asking.wait()
+            return None
+        return None if self.asking.returncode else out.strip() == self.run_id
+
+    def look(self):
+        for scope in glob.glob(CONTAINERS):
+            if self.ended.is_set():
+                return
+            if scope not in self.ours:
+                answer = self.is_ours(scope)
+                if answer is None:
+                    self.failed[scope] = self.failed.get(scope, 0) + 1
+                    if self.failed[scope] < ASK:
+                        continue
+                self.ours[scope] = bool(answer)
+            if self.ours[scope]:
+                try:
+                    with open(scope + "/cpu.stat") as f:
+                        self.usec[scope] = int(f.readline().split()[1])
+                except (OSError, ValueError, IndexError):
+                    pass  # it ended just now; the last look counts
+
+    def run(self):
+        while not self.ended.wait(1):
+            self.look()
+
+    def seconds(self):
+        self.ended.set()
+        self.join(0.3)
+        if self.is_alive() and self.asking:
+            self.asking.kill()
+        return sum(list(self.usec.values())) / 1e6
+
+
+def record(**line):
+    """Add a line to the history. A run never fails because of it."""
+    try:
+        fd = open_lock(HISTORY)
+        try:
+            fcntl.fcntl(fd, fcntl.F_SETFL, os.O_APPEND)
+            os.write(fd, (json.dumps(line, separators=(",", ":")) + "\n").encode())
+        finally:
+            os.close(fd)
+    except OSError as e:
+        say(f"can't write {HISTORY}: {e.strerror or e}")
+
+
+def run(command, held, repo, waited):
     me = os.getpid()
+    run_id = f"{me}-{time.time_ns()}"
     libc = ctypes.CDLL(None, use_errno=True)
 
     def child_setup():
@@ -189,29 +302,48 @@ def run(command, held):
             os._exit(1)
 
     child = None
+    ended = False
     pending = []
 
     def forward(signum, _frame):
         if child is None:
             pending.append(signum)
-        else:
-            child.send_signal(signum)
+        elif not ended:
+            os.kill(child.pid, signum)
 
     for s in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, forward)
+    # A caller that ignores SIGCHLD would have the kernel throw our command's
+    # exit status away.
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     # Ctrl-C reaches the command from the terminal itself; we wait for it to
     # end. A handler, not SIG_IGN, which the command would inherit.
     signal.signal(signal.SIGINT, lambda *_: None)
+    start = time.monotonic()
     try:
         child = subprocess.Popen(command, preexec_fn=child_setup,
-                                 env={**os.environ, "HEAVY_RUN_HELD": held})
+                                 env={**os.environ, "HEAVY_RUN_HELD": held,
+                                      "HEAVY_RUN_ID": run_id})
     except OSError as e:
         say(f"can't run {command[0]}: {e.strerror}")
         return 127 if isinstance(e, FileNotFoundError) else 126
     for s in pending:
-        child.send_signal(s)
-    status = child.wait()
-    return 128 - status if status < 0 else status
+        os.kill(child.pid, s)
+    containers = Containers(run_id)
+    containers.start()
+    # NOWAIT keeps the pid ours until forward() has stopped using it. wait4
+    # gives the CPU time of the command alone, without our docker inspects.
+    os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+    ended = True
+    _, status, used = os.wait4(child.pid, 0)
+    child.returncode = status = os.waitstatus_to_exitcode(status)
+    status = 128 - status if status < 0 else status
+    seconds, cpu = time.monotonic() - start, used.ru_utime + used.ru_stime
+    in_containers = containers.seconds()
+    record(version=1, at=int(time.time()), project=repo, waited=round(waited),
+           seconds=round(seconds), cpu_seconds=round(cpu + in_containers),
+           container_cpu_seconds=round(in_containers), exit=status)
+    return status
 
 
 def minutes_arg(text):
@@ -252,7 +384,7 @@ def main():
             say(f"can't open the lock {path}: {e.strerror or e}. The command did NOT run.")
             return EX_TEMPFAIL
     *slots, queue = fds
-    me = describe()
+    repo, me = describe()
     alone = ", alone" if args.alone else ""
     waiter = Waiter(args.wait)
     try:
@@ -264,10 +396,11 @@ def main():
             return EX_TEMPFAIL
         os.ftruncate(queue, 0)
         fcntl.flock(queue, fcntl.LOCK_UN)
+        waited = time.monotonic() - waiter.start
         if waiter.shown:
-            say(f"got the lock after {(time.monotonic() - waiter.start) / 60:.1f} min")
+            say(f"got the lock after {waited / 60:.1f} min")
         lower_priority()
-        return run(command, "alone" if args.alone else "1")
+        return run(command, "alone" if args.alone else "1", repo, waited)
     finally:
         forget(fds, me)
 
@@ -280,6 +413,7 @@ def forget(fds, me):
 
 
 LOCK = os.environ.get("HEAVY_RUN_LOCK") or os.path.expanduser("~/.cache/heavy-run.lock")
+HISTORY = LOCK.removesuffix(".lock") + "-history.jsonl"
 
 if __name__ == "__main__":
     try:
