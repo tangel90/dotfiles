@@ -1,35 +1,82 @@
 #!/bin/sh
-# hermes-desktop (desktop only): start the Hermes desktop app with its Quick
-# Entry shortcut (Ctrl+Shift+Space) working. Used by the autostart entry
-# ~/.config/autostart/com.nousresearch.hermes.desktop.
+# hermes-desktop (desktop only): start the Hermes desktop app in the tray, with
+# its Quick Entry shortcut (Ctrl+Shift+Space) working. Used by the autostart
+# entry ~/.config/autostart/com.nousresearch.hermes.desktop.
 #
-# Hermes binds the shortcut through KDE's portal under the same id on every
-# start, so KDE usually takes it back without asking. Sometimes, after a
-# restart of Hermes, KDE keeps the old entry inactive and the key stays dead.
-# Only then does this quit the Hermes it started, clean the entry up and start
-# it again; KDE then asks once to allow the shortcut. (Cleaning up before every
-# start made KDE ask at every login.)
+# The shortcut: after every restart of Hermes, KDE keeps its saved entry
+# inactive, because Hermes finds it in KDE's list and doesn't bind it again.
+# Marking the entry present (what an app does for its own keys) wakes it
+# without KDE's question. Only a first start, with no entry yet, makes KDE ask.
+#
+# The window: Hermes can't start hidden. A KWin script minimizes the main
+# window as it appears; once the tray icon is there, closing the window hides
+# it in the tray (Hermes's setting "Minimize to tray" must be on). Without a
+# tray icon it stays minimized, since closing it would quit Hermes.
+#
+# Quick Entry: the first box after a start never gets the cursor (its field is
+# still disabled when it asks for it), later ones do. So this opens the first
+# one itself, transparent, and gives the focus back, which hides it.
 component=/component/com_nousresearch_hermes
-active() {
-    [ "$(qdbus6 org.kde.kglobalaccel "$component" org.kde.kglobalaccel.Component.isActive 2>/dev/null)" = true ]
+kwin=org.kde.KWin
+dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+main='/hermes/i.test(w.resourceClass) && w.frameGeometry.width > 700'
+quick='/hermes/i.test(w.resourceClass) && w.frameGeometry.width <= 700'
+
+component_call() { # METHOD [ARG]
+    method=$1; shift
+    qdbus6 org.kde.kglobalaccel "$component" "org.kde.kglobalaccel.Component.$method" "$@" 2>/dev/null
 }
-start() {
-    setsid -f "$HOME/.local/bin/hermes" desktop --skip-build "$@" </dev/null >/dev/null 2>&1
+kwin_load() { # NAME: run $dir/NAME.js in KWin
+    id=$(qdbus6 $kwin /Scripting org.kde.kwin.Scripting.loadScript "$dir/$1.js" "$1") &&
+        qdbus6 $kwin "/Scripting/Script$id" org.kde.kwin.Script.run >/dev/null
 }
+kwin_unload() { qdbus6 $kwin /Scripting org.kde.kwin.Scripting.unloadScript "$1" >/dev/null 2>&1; rm -f "$dir/$1.js"; }
+in_tray() {
+    items=$(qdbus6 org.kde.StatusNotifierWatcher /StatusNotifierWatcher org.freedesktop.DBus.Properties.Get \
+        org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems 2>/dev/null)
+    for pid in $(pgrep -f 'linux-unpacked/Hermes'); do
+        case $items in *"StatusNotifierItem-$pid-"*) return 0 ;; esac
+    done
+    return 1
+}
+wake_shortcut() {
+    [ "$(component_call isActive)" = true ] && return 0
+    name=$(component_call shortcutNames | grep -m1 'Ctrl+Shift+Space$') || return 1
+    # 100663328 is Ctrl+Shift+Space as a Qt key; flag 2 is "present".
+    gdbus call --session -d org.kde.kglobalaccel -o /kglobalaccel -m org.kde.KGlobalAccel.setShortcutKeys \
+        "['com.nousresearch.hermes','$name','Hermes','Hermes shortcut: Ctrl+Shift+Space']" \
+        "[([100663328,0,0,0],)]" 2 >/dev/null
+}
+
 if pgrep -f 'linux-unpacked/Hermes' >/dev/null; then
     echo "hermes-desktop: Hermes is already running; quit it from the tray first" >&2
     exit 1
 fi
-start "$@"
-# The shortcut is bound a few seconds after the window comes up.
+
+trap 'kwin_unload hermes-minimize; kwin_unload hermes-close; kwin_unload hermes-warmup' EXIT
+echo "workspace.windowAdded.connect(w => { if ($main) w.minimized = true; });" > "$dir/hermes-minimize.js"
+kwin_load hermes-minimize
+setsid -f "$HOME/.local/bin/hermes" desktop --skip-build "$@" </dev/null >/dev/null 2>&1
+
 i=0
-while [ $i -lt 45 ]; do
-    active && exit 0
+until in_tray || [ $i -ge 45 ]; do sleep 1; i=$((i + 1)); done
+sleep 5 # the window appears and Hermes asks KDE for the shortcut about now
+wake_shortcut
+if in_tray; then
+    echo "workspace.windowList().filter(w => $main).forEach(w => w.closeWindow());" > "$dir/hermes-close.js"
+    kwin_load hermes-close
     sleep 1
-    i=$((i + 1))
-done
-pkill -f 'linux-unpacked/Hermes'
-i=0
-while pgrep -f 'linux-unpacked/Hermes' >/dev/null && [ $i -lt 15 ]; do sleep 1; i=$((i + 1)); done
-qdbus6 org.kde.kglobalaccel "$component" org.kde.kglobalaccel.Component.cleanUp >/dev/null 2>&1 || true
-start "$@"
+fi
+
+name=$(component_call shortcutNames | grep -m1 'Ctrl+Shift+Space$') || exit 0
+cat > "$dir/hermes-warmup.js" <<JS
+const before = workspace.activeWindow;
+workspace.windowAdded.connect(w => {
+    if (!($quick)) return;
+    w.opacity = 0;
+    workspace.activeWindow = before;
+});
+JS
+kwin_load hermes-warmup
+component_call invokeShortcut "$name" >/dev/null
+sleep 4
